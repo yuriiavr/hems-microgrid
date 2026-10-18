@@ -12,8 +12,13 @@ backend/data/cache/
 # Робочий стан: змінюється постійно, в історії не потрібен.
 # Дампи probe (backend/data/probe/) навпаки лишаються — це матеріал для роботи.
 backend/data/*.sqlite
+backend/data/*.log
 backend/data/settings.json
 backend/data/schedules.json
+
+# Вивантаження з Claude Design: сам дизайн уже реалізований у frontend/,
+# тримати бінарний архів в історії немає сенсу.
+*-handoff.zip
 
 # Node
 node_modules/

@@ -1,46 +1,35 @@
-/* Токени з перевіреної палітри: слоти серій, статуси, чорнило й поверхні.
-   Темна тема — власні кроки тих самих відтінків, а не автоматичне інвертування. */
+/* Токени з макета HEMS Desktop. Тема одна — темна: це свідомий вибір дизайну,
+   а не відсутність світлої. Кольори серій ті самі, що були в палітрі раніше. */
+@import url('https://fonts.googleapis.com/css2?family=Onest:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600&display=swap');
+
 :root {
-  color-scheme: light;
-  --surface-1: #fcfcfb;
-  --plane: #f9f9f7;
-  --text-primary: #0b0b0b;
-  --text-secondary: #52514e;
-  --text-muted: #898781;
-  --grid: #e1e0d9;
-  --axis: #c3c2b7;
-  --border: rgba(11, 11, 11, 0.10);
+  color-scheme: dark;
+  --plane: #0d0d0d;
+  --rail: #0b0b0a;
+  --card: #141413;
+  --row: #1a1a19;
+  --well: #0f0f0e;
+  --pop: #232321;
 
-  --series-1: #2a78d6;  /* навантаження */
-  --series-2: #eb6834;  /* мережа */
-  --series-3: #1baf7a;  /* АКБ */
+  --line: rgba(255, 255, 255, 0.07);
+  --line-soft: rgba(255, 255, 255, 0.045);
+  --grid: #222220;
 
-  --diverge-pos: #2a78d6;
-  --diverge-neg: #d03b3b;
-  --diverge-mid: #f0efec;
+  --ink: #ffffff;
+  --ink-2: #c3c2b7;
+  --ink-3: #898781;
+  --ink-4: #5a5955;
 
+  --bat: #199e70;
+  --bat-bright: #2fc58f;
+  --bat-hover: #22b582;
+  --load: #3987e5;
+  --grid-c: #d95926;
+  --pv: #fab219;
+  --crit: #d03b3b;
   --good: #0ca30c;
-  --warning: #fab219;
-  --critical: #d03b3b;
-}
 
-@media (prefers-color-scheme: dark) {
-  :root:not([data-theme="light"]) {
-    color-scheme: dark;
-    --surface-1: #1a1a19;
-    --plane: #0d0d0d;
-    --text-primary: #ffffff;
-    --text-secondary: #c3c2b7;
-    --text-muted: #898781;
-    --grid: #2c2c2a;
-    --axis: #383835;
-    --border: rgba(255, 255, 255, 0.10);
-    --series-1: #3987e5;
-    --series-2: #d95926;
-    --series-3: #199e70;
-    --diverge-pos: #3987e5;
-    --diverge-mid: #383835;
-  }
+  --mono: 'JetBrains Mono', ui-monospace, monospace;
 }
 
 * { box-sizing: border-box; }
@@ -48,83 +37,152 @@
 body {
   margin: 0;
   background: var(--plane);
-  color: var(--text-primary);
-  font: 14px/1.5 system-ui, -apple-system, "Segoe UI", sans-serif;
+  color: var(--ink);
+  font: 14px/1.5 Onest, system-ui, sans-serif;
+  -webkit-font-smoothing: antialiased;
 }
 
-.wrap { max-width: 1180px; margin: 0 auto; padding-block: 20px; padding-inline: 16px; }
+button, input, select { font-family: inherit; }
+input[type=range] { accent-color: var(--bat); }
 
-header.top {
-  display: flex; align-items: baseline; gap: 16px; flex-wrap: wrap;
-  margin-bottom: 20px;
+.mono { font-family: var(--mono); }
+
+/* Каркас */
+.shell { display: flex; min-height: 100vh; }
+.rail {
+  position: fixed; left: 0; top: 0; bottom: 0; width: 232px; z-index: 40;
+  padding: 26px 16px 18px; border-right: 1px solid rgba(255, 255, 255, 0.06);
+  display: flex; flex-direction: column; gap: 28px; background: var(--rail);
 }
-header.top h1 { font-size: 19px; margin: 0; font-weight: 650; }
-nav { display: flex; gap: 4px; margin-left: auto; }
-nav button {
-  font: inherit; padding: 6px 14px; border-radius: 7px; cursor: pointer;
-  border: 1px solid transparent; background: transparent; color: var(--text-secondary);
+.main {
+  flex: 1 1 640px; min-width: 0; margin-left: 232px;
+  padding: 28px 32px 48px; display: flex; flex-direction: column; gap: 20px;
 }
-nav button[aria-current="true"] {
-  background: var(--surface-1); border-color: var(--border); color: var(--text-primary);
+@media (max-width: 880px) {
+  .rail { position: static; width: 100%; flex-direction: row; align-items: center; gap: 14px; }
+  .rail .ring-widget { display: none; }
+  .main { margin-left: 0; padding: 20px 16px 40px; }
+  .shell { flex-direction: column; }
 }
 
+/* Картки */
 .card {
-  background: var(--surface-1); border: 1px solid var(--border);
-  border-radius: 12px; padding: 16px;
+  background: var(--card); border: 1px solid var(--line);
+  border-radius: 22px; padding: 22px 24px;
 }
-.card h2 {
-  font-size: 13px; font-weight: 600; margin: 0 0 14px;
-  color: var(--text-secondary); letter-spacing: .01em;
+.card.accent {
+  background: radial-gradient(60% 45% at 50% 45%, rgba(25, 158, 112, 0.18), transparent 70%), var(--card);
+  border-color: rgba(25, 158, 112, 0.22);
+}
+.card h2 { margin: 0; font-size: 15px; font-weight: 600; }
+.row-split { display: flex; justify-content: space-between; align-items: center; gap: 12px; flex-wrap: wrap; }
+.cols { display: flex; flex-wrap: wrap; gap: 16px; }
+
+/* Дрібні елементи */
+.tile {
+  padding: 14px 16px; border-radius: 16px;
+  background: rgba(255, 255, 255, 0.035); border: 1px solid rgba(255, 255, 255, 0.06);
+}
+.tile .k { font-size: 12px; color: var(--ink-3); }
+.tile .v { font-size: 18px; font-weight: 600; margin-top: 4px; letter-spacing: -0.01em; }
+
+.kpi {
+  background: var(--card); border: 1px solid var(--line);
+  border-radius: 20px; padding: 20px 22px;
+}
+.kpi .k { font-size: 13px; color: var(--ink-3); }
+.kpi .v { font-size: 30px; font-weight: 600; letter-spacing: -0.02em; margin-top: 6px; }
+.kpi .u { font-size: 14px; color: var(--ink-3); font-weight: 500; margin-left: 5px; }
+.kpis { display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 16px; }
+
+.pill {
+  display: inline-flex; align-items: center; gap: 6px; padding: 5px 11px;
+  border-radius: 999px; background: rgba(25, 158, 112, 0.14);
+  color: var(--bat-bright); font-size: 12px; font-weight: 600;
+}
+.seg { display: flex; gap: 2px; padding: 3px; border-radius: 10px; background: rgba(255, 255, 255, 0.05); }
+.seg button {
+  border: 0; cursor: pointer; font-size: 12px; padding: 5px 10px; border-radius: 7px;
+  background: transparent; color: var(--ink-3);
+}
+.seg button[aria-pressed="true"] { background: #2a2a28; color: var(--ink); }
+
+.setting-row {
+  display: flex; justify-content: space-between; align-items: center; gap: 12px;
+  padding: 8px 8px 8px 16px; min-height: 52px; border-radius: 14px;
+  background: var(--row); font-size: 14px; color: var(--ink-2);
+}
+.btn-green {
+  border: 0; cursor: pointer; padding: 11px 18px; border-radius: 12px;
+  background: var(--bat); color: #06140f; font-size: 14px; font-weight: 600;
+}
+.btn-green:hover { background: var(--bat-hover); }
+
+.pop {
+  position: absolute; z-index: 20; padding: 6px; border-radius: 14px;
+  background: var(--pop); border: 1px solid rgba(255, 255, 255, 0.1);
+  box-shadow: 0 18px 40px rgba(0, 0, 0, 0.55);
+  display: flex; flex-direction: column; gap: 2px; max-height: 240px; overflow-y: auto;
+}
+.pop button {
+  display: flex; align-items: center; justify-content: space-between; gap: 12px;
+  border: 0; cursor: pointer; padding: 9px 10px; border-radius: 9px;
+  font-size: 14px; text-align: left; background: transparent; color: var(--ink);
+}
+.pop button:hover, .pop button[data-active="true"] { background: rgba(255, 255, 255, 0.06); }
+
+.hint { font-size: 12px; color: var(--ink-3); margin: 0; }
+.empty { color: var(--ink-3); font-size: 13px; }
+
+/* Телефон: власний каркас із макета HemsPhone — смужка заряду вгорі,
+   сегменти на огляді й плаваюча панель вкладок унизу. */
+.phone { min-height: 100vh; background: #000; }
+.phone-top {
+  position: sticky; top: 0; z-index: 20;
+  display: flex; align-items: center; justify-content: space-between;
+  padding: 14px 16px 10px; background: #000;
+}
+.soc-pill {
+  display: flex; align-items: center; gap: 8px; height: 32px;
+  padding: 0 12px 0 6px; border-radius: 999px;
+  background: rgba(25, 158, 112, 0.14); border: 0.5px solid rgba(25, 158, 112, 0.35);
+}
+.phone-body { padding: 0 16px 116px; display: flex; flex-direction: column; gap: 14px; }
+.phone-body .card { border-radius: 26px; padding: 16px; border-width: 0.5px; }
+.phone-body .cols { flex-direction: column; gap: 14px; }
+.phone-body .kpis { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
+
+.phone-segs {
+  display: grid; grid-template-columns: repeat(3, minmax(0, 1fr));
+  padding: 3px; border-radius: 999px; background: rgba(118, 118, 128, 0.24);
+}
+.phone-segs button {
+  border: 0; cursor: pointer; height: 34px; border-radius: 999px;
+  font-size: 14px; font-weight: 600; background: transparent; color: var(--ink);
+}
+.phone-segs button[aria-pressed="true"] {
+  background: rgba(99, 99, 102, 0.9); box-shadow: 0 3px 8px rgba(0, 0, 0, 0.35);
 }
 
-.kpis { display: grid; grid-template-columns: repeat(auto-fit, minmax(165px, 1fr)); gap: 12px; }
-.tile .label { font-size: 12px; color: var(--text-muted); }
-.tile .value { font-size: 27px; font-weight: 600; margin-top: 2px; letter-spacing: -.01em; }
-.tile .value .unit { font-size: 14px; font-weight: 500; color: var(--text-secondary); margin-left: 3px; }
-.tile .sub { font-size: 12px; color: var(--text-secondary); margin-top: 3px; }
-
-.meter { height: 7px; border-radius: 4px; background: var(--grid); margin-top: 9px; overflow: hidden; position: relative; }
-.meter > i { display: block; height: 100%; border-radius: 4px; background: var(--series-1); }
-.meter > u { position: absolute; top: -2px; bottom: -2px; width: 2px; background: var(--text-muted); }
-
-.grid2 { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; margin-top: 12px; }
-@media (max-width: 860px) { .grid2 { grid-template-columns: 1fr; } }
-
-.legend { display: flex; gap: 14px; flex-wrap: wrap; margin-bottom: 8px; }
-.legend span { display: inline-flex; align-items: center; gap: 6px; font-size: 12px; color: var(--text-secondary); }
-.legend i { width: 10px; height: 10px; border-radius: 3px; display: inline-block; }
-
-.badge {
-  display: inline-flex; align-items: center; gap: 6px; font-size: 12px;
-  padding: 3px 9px; border-radius: 999px; border: 1px solid var(--border);
-  color: var(--text-secondary);
+.phone-tabs {
+  position: fixed; left: 12px; right: 12px; bottom: 28px; height: 64px; z-index: 30;
+  border-radius: 32px; padding: 4px;
+  display: grid; grid-template-columns: repeat(5, minmax(0, 1fr));
+  background: rgba(40, 40, 42, 0.72);
+  backdrop-filter: blur(24px) saturate(180%);
+  -webkit-backdrop-filter: blur(24px) saturate(180%);
+  border: 0.5px solid rgba(255, 255, 255, 0.14);
+  box-shadow: 0 10px 30px rgba(0, 0, 0, 0.5);
 }
-.badge.ok i, .badge.bad i, .badge.warn i { width: 7px; height: 7px; border-radius: 50%; }
-.badge.ok i { background: var(--good); }
-.badge.warn i { background: var(--warning); }
-.badge.bad i { background: var(--critical); }
+.phone-tabs button {
+  border: 0; cursor: pointer; border-radius: 28px; min-width: 0;
+  display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 3px;
+  font-size: 9.5px; font-weight: 600; background: transparent; color: var(--ink-3);
+}
+.phone-tabs button[aria-pressed="true"] { background: rgba(255, 255, 255, 0.08); color: var(--ink); }
+.phone-tabs span { white-space: nowrap; }
 
-.tip {
-  background: var(--surface-1); border: 1px solid var(--border); border-radius: 9px;
-  padding: 8px 11px; font-size: 12px; box-shadow: 0 4px 14px rgba(0,0,0,.08);
-}
-.tip b { display: block; color: var(--text-muted); font-weight: 500; margin-bottom: 4px; }
-.tip div { display: flex; justify-content: space-between; gap: 16px; color: var(--text-primary); }
-.tip div span:last-child { font-variant-numeric: tabular-nums; }
-
-form.settings { display: grid; gap: 15px; max-width: 460px; }
-form.settings label { display: grid; gap: 5px; font-size: 13px; color: var(--text-secondary); }
-form.settings input, form.settings select {
-  font: inherit; padding: 8px 10px; border-radius: 8px;
-  border: 1px solid var(--border); background: var(--plane); color: var(--text-primary);
-}
-form.settings .row { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
-button.primary {
-  font: inherit; font-weight: 550; padding: 9px 18px; border-radius: 8px; cursor: pointer;
-  border: none; background: var(--series-1); color: #fff; justify-self: start;
-}
-.hint { font-size: 12px; color: var(--text-muted); }
-table.cells { width: 100%; border-collapse: collapse; font-size: 12px; }
-table.cells th, table.cells td { text-align: right; padding: 3px 7px; font-variant-numeric: tabular-nums; }
-table.cells th:first-child, table.cells td:first-child { text-align: left; color: var(--text-muted); }
-table.cells thead th { color: var(--text-muted); font-weight: 500; border-bottom: 1px solid var(--grid); }
+/* Смуга прокрутки прихована на прохання власника. Сама прокрутка лишається
+   робочою — колесом, жестом і клавішами; ховається лише сам індикатор. */
+html { scrollbar-width: none; }
+*::-webkit-scrollbar { width: 0; height: 0; }

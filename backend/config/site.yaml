@@ -25,7 +25,7 @@ battery:
   max_discharge_current_a: 100  # (!)
   charge_efficiency: 0.97
   discharge_efficiency: 0.97
-  soc_cutoff_pct: 20            # holding 82, зчитано з інвертора 18.10.2026
+  soc_cutoff_pct: 5             # holding 82; запасне значення — API бере його з інвертора
   soc_max_pct: 100
   price_uah: 45000              # (!) для розрахунку вартості зносу
   cycle_life: 6000              # (!)

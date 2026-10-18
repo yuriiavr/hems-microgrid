@@ -20,10 +20,17 @@ export type Sample = {
 
 export type HistoryPoint = {
   ts: string
+  status: number | null
   soc: number | null
+  battery_v: number | null
   battery_w: number | null
   load_w: number | null
   grid_w: number | null
+  grid_v: number | null
+  pv_w: number | null
+  cell_min_v: number | null
+  cell_max_v: number | null
+  bms_ok: number | null
 }
 
 export type Autonomy = {
@@ -102,8 +109,15 @@ export type Outage = {
   soc_start: number | null; soc_end: number | null; soc_used_pct: number | null
   energy_kwh: number; avg_load_w: number; ongoing: boolean
 }
+export type OutageStats = {
+  count: number; total_minutes: number; avg_minutes: number; longest_minutes: number
+  energy_kwh: number; worst_kwh: number; median_kwh: number
+  by_hour: number[]; usable_kwh: number; cutoff_pct: number
+}
+
 export type OutageHistory = {
   outages: Outage[]
+  stats: OutageStats
   recommendation: {
     outages: number; reserve_pct: number | null; covered: number | null
     longest_minutes: number | null; worst_kwh: number | null; median_kwh?: number

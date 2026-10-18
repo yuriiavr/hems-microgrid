@@ -18,7 +18,7 @@ from fastapi.staticfiles import StaticFiles
 
 from datetime import date as Date, datetime, timedelta
 
-from hems.analysis.outages import detect, recommend_reserve_pct
+from hems.analysis.outages import detect, recommend_reserve_pct, summarise
 from hems.api.poller import Poller
 from hems.api.settings import UserSettings
 from hems.api.storage import Storage
@@ -136,11 +136,17 @@ async def put_settings(new: UserSettings):
 
 
 def _battery_limits() -> tuple[float, float]:
-    """Корисна ємність до відсічки, кВт·год, і сама відсічка, %."""
-    b = load_config().battery
-    i = load_config().inverter
+    """Корисна ємність до відсічки, кВт·год, і сама відсічка, %.
+
+    Відсічку беремо з інвертора, якщо він її віддав: власник міняє її з панелі,
+    і зашите в конфіг значення застаріває мовчки.
+    """
+    cfg = load_config()
+    b, i = cfg.battery, cfg.inverter
     usable = b.capacity_kwh * b.discharge_efficiency * i.inverter_efficiency
-    return usable, b.soc_cutoff_pct
+    live = getattr(app.state, "poller", None)
+    cutoff = getattr(live, "cutoff_pct", None)
+    return usable, cutoff if cutoff is not None else b.soc_cutoff_pct
 
 
 # Розклад у постачальника оновлюється раз на кілька годин — тримаємо коротко
@@ -307,6 +313,7 @@ async def outage_history(days: int = 30):
     return {
         "outages": [o.as_dict() for o in found],
         "recommendation": recommend_reserve_pct(found, usable, cutoff),
+        "stats": summarise(found, usable, cutoff),
         "usable_kwh": round(usable, 2),
         "cutoff_pct": cutoff,
     }

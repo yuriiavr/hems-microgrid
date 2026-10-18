@@ -8,7 +8,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass, asdict
-from datetime import datetime
+from datetime import datetime, timedelta
 from typing import Any
 
 GRID_PRESENT_V = 150.0  # нижче цього вважаємо, що мережі немає
@@ -69,7 +69,12 @@ def detect(rows: list[dict]) -> list[Outage]:
     block: list[dict] = []
     for row in rows:
         v = row.get("grid_v")
-        if v is not None and v < GRID_PRESENT_V:
+        if v is None:
+            # Неповне зчитування (блок регістрів не відповів): стан мережі невідомий.
+            # Пропускаємо рядок, а не обриваємо відключення — інакше один збій
+            # опитування розріже одну подію на дві й зіпсує всю статистику.
+            continue
+        if v < GRID_PRESENT_V:
             block.append(row)
         else:
             if len(block) >= MIN_SAMPLES:
@@ -104,4 +109,41 @@ def recommend_reserve_pct(
         "longest_minutes": max(o.minutes for o in done),
         "worst_kwh": energies[-1],
         "median_kwh": energies[len(energies) // 2],
+    }
+
+
+def summarise(outages: list[Outage], usable_kwh: float, cutoff_pct: float) -> dict[str, Any]:
+    """Зведення по зафіксованих відключеннях для сторінки статистики.
+
+    `by_hour` — скільки разів світла не було в кожну годину доби: саме з цього
+    видно, що відключення ходять у передбачувані вікна, а не рівномірно.
+    """
+    done = [o for o in outages if not o.ongoing]
+    by_hour = [0] * 24
+    for o in done:
+        start = datetime.fromisoformat(o.start)
+        end = datetime.fromisoformat(o.end) if o.end else start
+        hour = start.replace(minute=0, second=0, microsecond=0)
+        while hour < end:
+            by_hour[hour.hour] += 1
+            hour += timedelta(hours=1)
+
+    if not done:
+        return {"count": 0, "total_minutes": 0, "avg_minutes": 0, "longest_minutes": 0,
+                "energy_kwh": 0.0, "worst_kwh": 0.0, "median_kwh": 0.0,
+                "by_hour": by_hour, "usable_kwh": round(usable_kwh, 2), "cutoff_pct": cutoff_pct}
+
+    minutes = [o.minutes for o in done]
+    energies = sorted(o.energy_kwh for o in done)
+    return {
+        "count": len(done),
+        "total_minutes": round(sum(minutes)),
+        "avg_minutes": round(sum(minutes) / len(minutes)),
+        "longest_minutes": round(max(minutes)),
+        "energy_kwh": round(sum(energies), 2),
+        "worst_kwh": energies[-1],
+        "median_kwh": energies[len(energies) // 2],
+        "by_hour": by_hour,
+        "usable_kwh": round(usable_kwh, 2),
+        "cutoff_pct": cutoff_pct,
     }

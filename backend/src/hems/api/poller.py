@@ -14,7 +14,13 @@ from typing import Any
 
 import serial
 
-from hems.devices.growatt_spf import WARNING_BITS, WARNING_BITS_HIGH, decode_bits, decode_cells
+from hems.devices.growatt_spf import (
+    WARNING_BITS,
+    WARNING_BITS_HIGH,
+    Holding,
+    decode_bits,
+    decode_cells,
+)
 from hems.devices.spf_modbus import (
     READ_INPUT,
     SPFModbusClient,
@@ -35,6 +41,9 @@ class Poller:
         self.storage = storage
         self.last: dict[str, Any] | None = None
         self.error: str | None = None
+        # Відсічка розряду, зчитана з інвертора. Вона належить пристрою, а не конфігу:
+        # власник міняє її з панелі, і тоді файл мовчки розходиться з реальністю.
+        self.cutoff_pct: float | None = None
         self._client: SPFModbusClient | None = None
         self._cycle = 0
         self._settings: dict[str, Any] = {}
@@ -71,6 +80,11 @@ class Poller:
             holding, _ = c.read(0, 135, 3)
             if holding:
                 self._settings = {k: v for k, v in decode_settings(holding).items() if v is not None}
+                # У режимі Lithium поріг — десяті відсотка; в інших режимах це вольти,
+                # і як відсоток він сенсу не має.
+                lithium = holding.get(Holding.BATTERY_TYPE) == 3
+                raw = holding.get(Holding.BAT_LOW_CUTOFF)
+                self.cutoff_pct = raw / 10 if lithium and raw is not None else None
         self._cycle += 1
 
         t = decode_telemetry(inputs)
