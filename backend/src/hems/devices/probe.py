@@ -17,7 +17,7 @@ from pathlib import Path
 
 from serial.tools import list_ports
 
-from hems.devices.growatt_spf import INPUT_FIELDS
+from hems.devices.growatt_spf import INPUT_FIELDS, USB_UART_IDS, decode_cells
 from hems.devices.spf_modbus import (
     SPFModbusClient,
     clock_drift_s,
@@ -44,9 +44,12 @@ def print_ports() -> None:
 
 
 def choose_port(arg: str) -> str:
+    """Автовибір порту: спершу шукаємо USB-UART інвертора, решту USB-портів беремо
+    лише як запасний варіант — інакше вибір псують модеми та інші USB-serial пристрої."""
     if arg != "auto":
         return arg
     ports = usb_ports()
+    ports = [p for p in ports if (p.vid, p.pid) in USB_UART_IDS] or ports
     if len(ports) == 1:
         return ports[0].device
     if not ports:
@@ -55,7 +58,7 @@ def choose_port(arg: str) -> str:
             "якщо в Диспетчері пристроїв є невідомий пристрій — потрібен драйвер USB-UART."
         )
     names = ", ".join(f"{p.device} ({p.description})" for p in ports)
-    sys.exit(f"Знайдено кілька USB-портів: {names}. Вкажіть потрібний: --port COMx")
+    sys.exit(f"Знайдено кілька USB-портів: {names}. Вкажіть потрібний: --port COM5 або --port /dev/ttyUSB0")
 
 
 def main(argv: list[str] | None = None) -> None:
@@ -72,8 +75,11 @@ def main(argv: list[str] | None = None) -> None:
     port = choose_port(args.port)
     print(f"Порт {port}, адреса {args.slave}, 9600 8N1. Читаю регістри (≈ 6 с)…")
     with SPFModbusClient(port, args.slave) as client:
-        inputs, input_errors = client.read_input(0, 90)
+        inputs, input_errors = client.read_input(0, 228)
         holding, holding_errors = client.read_holding(0, 135)
+        # Час фіксуємо одразу: друк іде на кілька секунд пізніше, і без цього
+        # розходження годинника виходило б систематично заниженим.
+        read_time = datetime.now()
     errors = input_errors + holding_errors
 
     if not inputs and not holding:
@@ -103,9 +109,16 @@ def main(argv: list[str] | None = None) -> None:
     for k, v in decode_settings(holding).items():
         if v is not None:
             print(f"  {k:40} {v}")
-    drift = clock_drift_s(holding)
+    drift = clock_drift_s(holding, read_time)
     if drift is not None:
         print(f"  {'Різниця годинника з ноутбуком':40} {drift:+.0f} с")
+    cells = decode_cells(inputs)
+    if cells:
+        print("\n== Комірки АКБ (від BMS) ==")
+        print(f"  {'комірок':32} {len(cells)}")
+        print(f"  {'мін / макс':32} {min(cells):.3f} / {max(cells):.3f} В")
+        print(f"  {'розбаланс':32} {(max(cells) - min(cells)) * 1000:.0f} мВ")
+
     if errors:
         print("\nБлоки, що не відповіли:")
         for e in errors:

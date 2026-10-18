@@ -13,6 +13,7 @@ from enum import IntEnum
 BAUDRATE = 9600  # Modbus RTU, 8N1
 MIN_COMMAND_INTERVAL_S = 1.0  # протокол вимагає ≥ 850 мс між командами
 MAX_BLOCK_WORDS = 45  # читання/запис блоками, вирівняними на 45 регістрів
+USB_UART_IDS = {(0x04E2, 0x1411)}  # Exar XR21B1411 — мікросхема порту USB-B інвертора
 
 
 class OutputPriority(IntEnum):
@@ -46,6 +47,7 @@ class Holding(IntEnum):
     AC_CHARGE_CURRENT_A = 38
     BATTERY_TYPE = 39
     SYS_YEAR = 45  # 45..50 — годинник інвертора
+    LI_PROTOCOL = 106  # програма 36: код протоколу BMS (L01..L50 — RS485, L51..L99 — CAN)
     BAT_LOW_CUTOFF = 82  # Li: SOC %, заборона подальшого розряду
     AC_TO_BAT = 95  # Li: SOC %, повернення мережа → АКБ
 
@@ -113,6 +115,12 @@ INPUT_FIELDS: tuple[InputField, ...] = (
     InputField("battery_power", 77, 2, 0.1, signed=True, unit="W"),  # + розряд, − заряд
     InputField("mppt_fan_speed", 81, unit="%"),
     InputField("inverter_fan_speed", 82, unit="%"),
+    # Блок BMS: нулі, поки тип АКБ не Lithium або немає зв'язку з батареєю.
+    InputField("bms_soc", 203, unit="%"),
+    InputField("bms_voltage", 204, scale=0.01, unit="V"),
+    InputField("bms_temp", 206, unit="°C"),
+    InputField("bms_charge_voltage_limit", 208, scale=0.01, unit="V"),
+    InputField("bms_nominal_voltage", 211, scale=0.001, unit="V"),
 )
 
 FAULT_CODES: dict[int, str] = {
@@ -134,6 +142,18 @@ FAULT_CODES: dict[int, str] = {
     80: "CAN fault",
     81: "Host loss",
 }
+
+# Напруги окремих комірок, мВ. Пілотна DL5.0C — 16S, але інвертор віддає 15 слотів
+# (212 лишається нульовим), тож сума комірок на одну комірку менша за напругу пакета.
+CELL_VOLTAGE_START = 213
+CELL_COUNT = 15
+
+
+def decode_cells(regs: dict[int, int]) -> list[float]:
+    """Напруги комірок, В. Порожній список, якщо блок BMS не заповнений."""
+    raw = [regs.get(CELL_VOLTAGE_START + i, 0) for i in range(CELL_COUNT)]
+    return [v / 1000 for v in raw if v]
+
 
 WARNING_BITS: dict[int, str] = {  # input 41
     0x0001: "Fan lock",

@@ -9,6 +9,12 @@ __pycache__/
 backend/results/
 backend/data/cache/
 
+# Робочий стан: змінюється постійно, в історії не потрібен.
+# Дампи probe (backend/data/probe/) навпаки лишаються — це матеріал для роботи.
+backend/data/*.sqlite
+backend/data/settings.json
+backend/data/schedules.json
+
 # Node
 node_modules/
 dist/

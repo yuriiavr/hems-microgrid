@@ -1,0 +1,136 @@
+export type Sample = {
+  ts: string
+  status: number | null
+  status_text: string | null
+  soc: number | null
+  battery_v: number | null
+  battery_w: number | null
+  load_w: number | null
+  grid_w: number | null
+  grid_v: number | null
+  pv_w: number | null
+  cell_min_v: number | null
+  cell_max_v: number | null
+  bms_ok: number
+  cells: number[]
+  warnings: string[]
+  telemetry: Record<string, number>
+  settings: Record<string, string | number>
+}
+
+export type HistoryPoint = {
+  ts: string
+  soc: number | null
+  battery_w: number | null
+  load_w: number | null
+  grid_w: number | null
+}
+
+export type Autonomy = {
+  hours: number | null
+  until: string | null
+  draw_w: number
+  source: string
+  hypothetical: boolean
+  available_kwh: number
+  cutoff_pct: number
+}
+
+export type State = {
+  sample: Sample | null
+  error: string | null
+  port: string
+  history: { from: string | null; to: string | null; samples: number }
+  autonomy: Autonomy | null
+}
+
+export type Settings = {
+  mode: 'reserve_only' | 'optimize'
+  tariff_kind: 'flat' | 'two_zone' | 'three_zone' | 'dynamic'
+  base_price_uah: number
+  reserve_soc_pct: number
+  poll_interval_s: number
+  outage_provider: string
+  outage_group: string
+  outage_refresh_minutes: number
+}
+
+const json = async <T>(url: string, init?: RequestInit): Promise<T> => {
+  const r = await fetch(url, init)
+  if (!r.ok) throw new Error(`${url}: ${r.status}`)
+  return r.json()
+}
+
+export const getState = () => json<State>('/api/state')
+export const getHistory = (hours: number) => json<HistoryPoint[]>(`/api/history?hours=${hours}`)
+export const getSettings = () => json<Settings>('/api/settings')
+export const putSettings = (s: Settings) =>
+  json<Settings>('/api/settings', {
+    method: 'PUT',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(s),
+  })
+
+/** Живий канал телеметрії; повертає функцію відписки. */
+export function liveSamples(onSample: (s: Sample) => void): () => void {
+  const proto = location.protocol === 'https:' ? 'wss' : 'ws'
+  const socket = new WebSocket(`${proto}://${location.host}/ws`)
+  socket.onmessage = (e) => onSample(JSON.parse(e.data))
+  return () => socket.close()
+}
+
+export type Provider = { id: string; name: string; region: string; source: string; url?: string; groups: string[] }
+export type Catalog = { regions: { region: string; providers: Provider[] }[]; fallback_groups: string[] }
+export type Groups = { groups: string[]; live: boolean; error: string | null }
+
+export type Window = { start: string; end: string; kind: 'off' | 'maybe' }
+export type DaySchedule = {
+  date: string; provider: string; group: string; source: string
+  updated_at: string; windows: Window[]
+}
+export type NextWindow = {
+  start: string; end: string; hours: number; hours_left: number
+  in_minutes: number; active: boolean
+  avg_load_w: number; draw_w: number; draw_source: string
+  required_soc_pct: number | null; soc_now: number | null
+  soc_after_pct: number | null; cutoff_pct: number; depletes_at: string | null
+}
+export type Schedule = { days: DaySchedule[]; next: NextWindow | null; origin: string }
+
+export type Outage = {
+  start: string; end: string | null; minutes: number
+  soc_start: number | null; soc_end: number | null; soc_used_pct: number | null
+  energy_kwh: number; avg_load_w: number; ongoing: boolean
+}
+export type OutageHistory = {
+  outages: Outage[]
+  recommendation: {
+    outages: number; reserve_pct: number | null; covered: number | null
+    longest_minutes: number | null; worst_kwh: number | null; median_kwh?: number
+  }
+  usable_kwh: number
+  cutoff_pct: number
+}
+
+export const getProviders = () => json<Catalog>('/api/outages/providers')
+export const getSchedule = () => json<Schedule>('/api/outages/schedule')
+export const getGroups = (providerId: string) =>
+  json<Groups>(`/api/outages/groups?provider_id=${encodeURIComponent(providerId)}`)
+export const getOutageHistory = () => json<OutageHistory>('/api/outages/history')
+export const putSchedule = (d: DaySchedule) =>
+  json<DaySchedule>('/api/outages/schedule', {
+    method: 'PUT',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(d),
+  })
+
+export type Street = { id: number; value: string }
+export type House = { id: number; value: string }
+export type GroupLookup = { group: string | null; matches: string[]; error: string | null }
+
+export const getStreets = (providerId: string, query: string) =>
+  json<Street[]>(`/api/outages/streets?provider_id=${encodeURIComponent(providerId)}&query=${encodeURIComponent(query)}`)
+export const getHouses = (providerId: string, streetId: number) =>
+  json<House[]>(`/api/outages/houses?provider_id=${encodeURIComponent(providerId)}&street_id=${streetId}`)
+export const findGroup = (providerId: string, streetId: number, houseId: number) =>
+  json<GroupLookup>(`/api/outages/find-group?provider_id=${encodeURIComponent(providerId)}&street_id=${streetId}&house_id=${houseId}`)

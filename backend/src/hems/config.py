@@ -20,6 +20,10 @@ class SiteConfig(BaseModel):
 
 
 class PVConfig(BaseModel):
+    # На пілоті панелей немає, тож PV — суто модельний компонент: решта полів описує
+    # сценарій для симуляцій, а не фактичне обладнання. Код, що працює з реальною
+    # телеметрією, має за цим прапорцем знати, що нуль на входах PV — норма, а не аварія.
+    installed: bool = False
     peak_power_kw: float = 4.0
     tilt_deg: float = 30.0
     azimuth_deg: float = 180.0

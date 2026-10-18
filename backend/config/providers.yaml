@@ -1,0 +1,126 @@
+# Довідник постачальників електроенергії. Додати нового — правка цього файлу.
+#
+# source: "yasno" — офіційне API Yasno/ДТЕК, черги й розклад тягнуться звідти
+# (у Києві їх 60, тому зашивати список не можна); "manual" — розклад вводить
+# користувач, поки для цього оператора немає машинного джерела.
+#
+# fallback_groups використовується ТІЛЬКИ для manual-постачальників як підказка:
+# це стандартні черги Укренерго, але реальний поділ в області може відрізнятись.
+
+fallback_groups: ["1.1", "1.2", "2.1", "2.2", "3.1", "3.2",
+                  "4.1", "4.2", "5.1", "5.2", "6.1", "6.2"]
+
+providers:
+  - id: yasno-kyiv
+    name: "ДТЕК Київські електромережі"
+    region: "м. Київ"
+    source: yasno
+    region_id: 25
+    dso_id: 902
+    url: "https://yasno.com.ua/"
+  - id: dtek-kyiv-region
+    name: "ДТЕК Київські регіональні електромережі"
+    region: "Київська область"
+    source: manual
+    url: "https://www.dtek-krem.com.ua/"
+  - id: yasno-dnipro-dnem
+    name: "ДнЕМ (Дніпровські електромережі)"
+    region: "Дніпропетровська область"
+    source: yasno
+    region_id: 3
+    dso_id: 301
+    url: "https://yasno.com.ua/"
+  - id: yasno-dnipro-cek
+    name: "ЦЕК (Дніпро)"
+    region: "Дніпропетровська область"
+    source: yasno
+    region_id: 3
+    dso_id: 303
+    url: "https://yasno.com.ua/"
+  - id: dtek-odesa
+    name: "ДТЕК Одеські електромережі"
+    region: "Одеська область"
+    source: manual
+    url: "https://www.dtek-oem.com.ua/"
+  - id: dtek-donetsk
+    name: "ДТЕК Донецькі електромережі"
+    region: "Донецька область"
+    source: manual
+    url: "https://www.dtek-dnem.com.ua/"
+  - id: lvivoblenergo
+    name: "Львівобленерго"
+    region: "Львівська область"
+    source: manual
+    url: "https://www.loe.lviv.ua/"
+  - id: kharkivoblenergo
+    name: "Харківобленерго"
+    region: "Харківська область"
+    source: manual
+  - id: vinnytsiaoblenergo
+    name: "Вінницяобленерго"
+    region: "Вінницька область"
+    source: manual
+  - id: volynoblenergo
+    name: "Волиньобленерго"
+    region: "Волинська область"
+    source: manual
+  - id: zhytomyroblenergo
+    name: "Житомиробленерго"
+    region: "Житомирська область"
+    source: manual
+  - id: zakarpattiaoblenergo
+    name: "Закарпаттяобленерго"
+    region: "Закарпатська область"
+    source: manual
+  - id: zaporizhzhiaoblenergo
+    name: "Запоріжжяобленерго"
+    region: "Запорізька область"
+    source: manual
+  - id: prykarpattiaoblenergo
+    name: "Прикарпаттяобленерго"
+    region: "Івано-Франківська область"
+    source: manual
+  - id: kirovohradoblenergo
+    name: "Кіровоградобленерго"
+    region: "Кіровоградська область"
+    source: manual
+  - id: mykolaivoblenergo
+    name: "Миколаївобленерго"
+    region: "Миколаївська область"
+    source: manual
+  - id: poltavaoblenergo
+    name: "Полтаваобленерго"
+    region: "Полтавська область"
+    source: manual
+  - id: rivneoblenergo
+    name: "Рівнеобленерго"
+    region: "Рівненська область"
+    source: manual
+  - id: sumyoblenergo
+    name: "Сумиобленерго"
+    region: "Сумська область"
+    source: manual
+  - id: ternopiloblenergo
+    name: "Тернопільобленерго"
+    region: "Тернопільська область"
+    source: manual
+  - id: khersonoblenergo
+    name: "Херсонобленерго"
+    region: "Херсонська область"
+    source: manual
+  - id: khmelnytskyioblenergo
+    name: "Хмельницькобленерго"
+    region: "Хмельницька область"
+    source: manual
+  - id: cherkasyoblenergo
+    name: "Черкасиобленерго"
+    region: "Черкаська область"
+    source: manual
+  - id: chernivtsioblenergo
+    name: "Чернівціобленерго"
+    region: "Чернівецька область"
+    source: manual
+  - id: chernihivoblenergo
+    name: "Чернігівобленерго"
+    region: "Чернігівська область"
+    source: manual

@@ -81,6 +81,19 @@ def _label(enum: type[IntEnum], value: int | None) -> str | None:
         return f"невідомо ({value})"
 
 
+def inverter_clock(h: dict[int, int]) -> datetime | None:
+    """Годинник інвертора з регістрів 45..50.
+
+    Прошивка 100.08 (SPF 6000 ES Plus) тримає в регістрі 45 повний рік (2026),
+    хоча протокол v0.14 описує зсув від 2000 (26). Приймаємо обидві конвенції.
+    """
+    try:
+        y, mo, d, hh, mi, ss = (h[Holding.SYS_YEAR + i] for i in range(6))
+        return datetime(y if y >= 100 else 2000 + y, mo, d, hh, mi, ss)
+    except (KeyError, ValueError):
+        return None
+
+
 def decode_settings(h: dict[int, int]) -> dict[str, str | int | None]:
     """Людиночитні налаштування з holding-регістрів."""
     lithium = h.get(Holding.BATTERY_TYPE) == 3
@@ -89,15 +102,14 @@ def decode_settings(h: dict[int, int]) -> dict[str, str | int | None]:
         v = h.get(reg)
         if v is None:
             return None
-        return f"{v} %" if lithium else f"{v / 10:.1f} В"
+        # У режимі Lithium інвертор зберігає відсотки з кроком 0.1 (200 = 20.0 %),
+        # що збігається зі значенням за замовчуванням 20 % із мануалу (програма 21).
+        return f"{v / 10:.1f} %" if lithium else f"{v / 10:.1f} В"
 
     def amps(reg: Holding) -> str | None:
         return None if h.get(reg) is None else f"{h[reg]} А"
 
-    clock = None
-    if all(Holding.SYS_YEAR + i in h for i in range(6)):
-        y, mo, d, hh, mi, ss = (h[Holding.SYS_YEAR + i] for i in range(6))
-        clock = f"{2000 + y:04d}-{mo:02d}-{d:02d} {hh:02d}:{mi:02d}:{ss:02d}"
+    clock = inverter_clock(h)
 
     return {
         "Прошивка": decode_ascii(h, 9, 3) or None,
@@ -114,7 +126,7 @@ def decode_settings(h: dict[int, int]) -> dict[str, str | int | None]:
         "Повернення мережа → АКБ (95)": threshold(Holding.AC_TO_BAT),
         "Відсічка розряду (82)": threshold(Holding.BAT_LOW_CUTOFF),
         "Modbus-адреса (30)": h.get(30),
-        "Годинник інвертора (45–50)": clock,
+        "Годинник інвертора (45–50)": None if clock is None else f"{clock:%Y-%m-%d %H:%M:%S}",
     }
 
 
@@ -188,9 +200,7 @@ class SPFModbusClient:
 
 def clock_drift_s(holding: dict[int, int], now: datetime | None = None) -> float | None:
     """Різниця годинника інвертора і ноутбука, с (додатна — інвертор поспішає)."""
-    try:
-        y, mo, d, hh, mi, ss = (holding[Holding.SYS_YEAR + i] for i in range(6))
-        inv = datetime(2000 + y, mo, d, hh, mi, ss)
-    except (KeyError, ValueError):
+    inv = inverter_clock(holding)
+    if inv is None:
         return None
     return (inv - (now or datetime.now())).total_seconds()
