@@ -1,0 +1,67 @@
+# Конфігурація домогосподарства. Значення з позначкою (!) — припущення,
+# які треба уточнити за даташитами або фактичними налаштуваннями.
+
+site:
+  name: "Домогосподарство (пілот)"
+  latitude: 50.45      # (!) координати об'єкта
+  longitude: 30.52
+  altitude_m: 179
+  timezone: "Europe/Kyiv"
+
+pv:
+  peak_power_kw: 4.0   # (!) встановлена потужність панелей
+  tilt_deg: 30         # (!) кут нахилу
+  azimuth_deg: 180     # (!) 180 = південь
+  temp_coeff_per_c: -0.004
+  system_losses: 0.14
+  mppt_max_kw: 6.0     # (!) межа MPPT за даташитом SPF 6000 ES Plus
+
+battery:
+  model: "Dyness DL5.0C"
+  capacity_kwh: 5.12
+  nominal_voltage_v: 51.2
+  max_charge_current_a: 50      # (!) рекомендований струм за даташитом
+  max_discharge_current_a: 100  # (!)
+  charge_efficiency: 0.97
+  discharge_efficiency: 0.97
+  soc_cutoff_pct: 10            # (!) holding 82 інвертора
+  soc_max_pct: 100
+  price_uah: 45000              # (!) для розрахунку вартості зносу
+  cycle_life: 6000              # (!)
+
+inverter:
+  model: "Growatt SPF 6000 ES Plus"
+  rated_power_kw: 6.0
+  inverter_efficiency: 0.93
+  charger_efficiency: 0.92
+  mppt_efficiency: 0.98
+  idle_power_kw: 0.05           # (!) власне споживання
+  max_ac_charge_current_a: 80
+  grid_max_kw: 7.0
+
+household:
+  daily_energy_kwh: 10.0        # (!) середнє добове споживання
+  critical_load_kw: 0.3         # (!) роутер, холодильник, світло, насос котла
+
+outages:
+  winter_day_probability: 0.6
+  summer_day_probability: 0.2
+  emergency_per_week: 0.5
+  announce_hour: 18
+
+tariff:
+  kind: "two_zone"              # flat | two_zone | three_zone | dynamic
+  base_price_uah: 4.32          # (!) перевірити чинний тариф
+
+control:
+  step_minutes: 15
+  horizon_hours: 36
+  replan_minutes: 60
+  reserve_soc_pct: 30
+  initial_soc_pct: 60
+
+baseline:                       # (!) B0 = ваші поточні налаштування інвертора
+  bat_to_uti_pct: 20
+  uti_to_bat_pct: 50
+  ac_charge_current_a: 30
+  night_charge_current_a: 50
