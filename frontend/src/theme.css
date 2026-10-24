@@ -183,6 +183,8 @@ input[type=range] { accent-color: var(--bat); }
 .phone-tabs span { white-space: nowrap; }
 
 /* Смуга прокрутки прихована на прохання власника. Сама прокрутка лишається
-   робочою — колесом, жестом і клавішами; ховається лише сам індикатор. */
-html { scrollbar-width: none; }
-*::-webkit-scrollbar { width: 0; height: 0; }
+   робочою — колесом, жестом і клавішами; ховається лише індикатор.
+   display:none надійніше за width:0: частина браузерів лишає від нульової смуги
+   тонку смужку. Правило на всі елементи, бо прокручуються ще й списки підказок. */
+* { scrollbar-width: none; -ms-overflow-style: none; }
+*::-webkit-scrollbar { display: none; width: 0; height: 0; }

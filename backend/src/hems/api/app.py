@@ -18,7 +18,21 @@ from fastapi.staticfiles import StaticFiles
 
 from datetime import date as Date, datetime, timedelta
 
-from hems.analysis.outages import detect, recommend_reserve_pct, summarise
+from hems.analysis.energy import (
+    battery_draw_w,
+    runtime_hours,
+    runtime_with_profile,
+    soc_after_idle,
+    soc_drop_pct,
+)
+from hems.analysis.profile import LoadProfile, build as build_profile
+from hems.analysis.outages import (
+    assumed_end,
+    classify_ongoing,
+    detect,
+    recommend_reserve_pct,
+    summarise,
+)
 from hems.api.poller import Poller
 from hems.api.settings import UserSettings
 from hems.api.storage import Storage
@@ -52,42 +66,63 @@ app.add_middleware(
 )
 
 
+# Профіль споживання змінюється повільно — перебудовуємо раз на пів години.
+_PROFILE: tuple[float, LoadProfile | None] = (0.0, None)
+_PROFILE_TTL_S = 1800
+
+
+def _profile() -> LoadProfile | None:
+    global _PROFILE
+    age, cached = _PROFILE
+    if cached is not None and time.monotonic() - age < _PROFILE_TTL_S:
+        return cached
+    profile = build_profile(app.state.storage.load_rows(days=30))
+    _PROFILE = (time.monotonic(), profile)
+    return profile
+
+
+def _recent_load_w(sample: dict, rows: list[dict]) -> float:
+    """Середнє навантаження за останні зчитування — миттєве стрибає від холодильника."""
+    recent = rows[-30:] or rows
+    loads = [r["load_w"] for r in recent if r.get("load_w")]
+    return sum(loads) / len(loads) if loads else (sample.get("load_w") or 0)
+
+
 def _autonomy(sample: dict | None, rows: list[dict]) -> dict | None:
     """Скільки протримає АКБ при нинішньому споживанні й до котрої години.
 
-    Поки мережа є, розряду немає й міряти нічого — тоді це прогноз «якщо зникне
-    зараз», і він позначений hypothetical, щоб цифру не плутали з виміряною.
+    Рахуємо не з датчика батареї, а з навантаження плюс виміряні накладні витрати
+    інвертора: датчик не бачить частини живлення, яку інвертор бере з АКБ, і
+    занижує витрату приблизно на сотню ватів.
     """
     if not sample or sample.get("soc") is None:
         return None
     usable, cutoff = _battery_limits()
-    soc = sample["soc"]
-    recent = rows[-30:] or rows
+    inv = load_config().inverter
+    profile = _profile()
+    now = datetime.now()
 
-    discharging = (sample.get("battery_w") or 0) > 50
-    if discharging:
-        vals = [r["battery_w"] for r in recent if (r.get("battery_w") or 0) > 50]
-        draw_w = sum(vals) / len(vals) if vals else sample["battery_w"]
-        source = "виміряно: розряд"
+    if profile is not None:
+        hours = runtime_with_profile(
+            sample["soc"], cutoff, usable, now,
+            lambda m: profile.expected_w(m, m), inv.battery_overhead_w,
+        )
+        draw_w = battery_draw_w(profile.expected_w(now, now + timedelta(hours=hours or 1)), inv.battery_overhead_w)
+        basis = f"профіль споживання за {profile.days:.1f} доби"
     else:
-        loads = [r["load_w"] for r in recent if r.get("load_w")]
-        avg_load = sum(loads) / len(loads) if loads else (sample.get("load_w") or 0)
-        draw_w = avg_load + load_config().inverter.idle_power_kw * 1000
-        source = "оцінка: поточне навантаження + власне споживання"
+        draw_w = battery_draw_w(_recent_load_w(sample, rows), inv.battery_overhead_w)
+        hours = runtime_hours(sample["soc"], cutoff, draw_w, usable)
+        basis = "середнє за останні зчитування"
+    discharging = (sample.get("battery_w") or 0) > 50
 
-    available_kwh = max(0.0, (soc - cutoff) / 100 * usable)
-    if draw_w <= 0:
-        return {"hours": None, "until": None, "draw_w": round(draw_w),
-                "source": source, "hypothetical": not discharging,
-                "available_kwh": round(available_kwh, 2), "cutoff_pct": cutoff}
-    hours = available_kwh / (draw_w / 1000)
     return {
-        "hours": round(hours, 2),
-        "until": (datetime.now() + timedelta(hours=hours)).isoformat(timespec="minutes"),
+        "hours": None if hours is None else round(hours, 2),
+        "until": None if hours is None else (datetime.now() + timedelta(hours=hours)).isoformat(timespec="minutes"),
         "draw_w": round(draw_w),
-        "source": source,
+        "source": ("розряд триває" if discharging else "прогноз на випадок відключення")
+                  + f"; {basis} + {round(inv.battery_overhead_w)} Вт інвертора",
         "hypothetical": not discharging,
-        "available_kwh": round(available_kwh, 2),
+        "available_kwh": round(max(0.0, (sample["soc"] - cutoff) / 100 * usable), 2),
         "cutoff_pct": cutoff,
     }
 
@@ -166,6 +201,68 @@ def _planned(provider: Provider) -> dict:
     return raw
 
 
+@app.get("/api/profile")
+async def profile():
+    """Звички споживання за годиною доби — на них спирається планування."""
+    p = _profile()
+    if p is None:
+        return {"ready": False, "days": 0}
+    return {"ready": True, "days": p.days, "overall_mean_w": p.overall_mean,
+            "workday_mean": p.workday_mean, "workday_p80": p.workday_p80,
+            "weekend_mean": p.weekend_mean, "weekend_p80": p.weekend_p80,
+            "samples_by_hour": p.counts}
+
+
+@app.get("/api/outages/now")
+async def outage_now():
+    """Поточне відключення: планове воно чи аварійне, і чи вистачить заряду.
+
+    Різниця принципова: у планового кінець відомий із графіка, в аварійного — ні,
+    тому орієнтир береться з минулих випадків і свідомо береться песимістичний.
+    """
+    sample = app.state.poller.last or {}
+    grid_v = sample.get("grid_v")
+    if grid_v is None or grid_v > 150:
+        return {"active": False}
+
+    now = datetime.now()
+    rows = app.state.storage.history(hours=48, limit=20000)
+    found = detect(rows)
+    ongoing = next((o for o in found if o.ongoing), None)
+    start = datetime.fromisoformat(ongoing.start) if ongoing else now
+
+    days, _ = await _days_for(app.state.settings, now)
+    windows = [w.bounds(d.day) for d in days for w in d.windows if w.kind == "off"]
+    kind, end = classify_ongoing(start, now, windows)
+    if kind == "emergency":
+        end = assumed_end(start, found)
+
+    usable, cutoff = _battery_limits()
+    inv = load_config().inverter
+    profile = _profile()
+    soc = sample.get("soc")
+
+    hours_left = max(0.0, (end - now).total_seconds() / 3600) if end else None
+    soc_at_end = None
+    if soc is not None and hours_left:
+        load = profile.expected_w(now, end, conservative=True) if profile else _recent_load_w(sample, rows)
+        soc_at_end = round(soc - soc_drop_pct(battery_draw_w(load, inv.battery_overhead_w), hours_left, usable), 1)
+
+    return {
+        "active": True,
+        "kind": kind,
+        "start": start.isoformat(timespec="minutes"),
+        "minutes": round((now - start).total_seconds() / 60),
+        "end": end.isoformat(timespec="minutes") if end else None,
+        "end_is_guess": kind == "emergency",
+        "hours_left": None if hours_left is None else round(hours_left, 2),
+        "soc_now": soc,
+        "soc_at_end": soc_at_end,
+        "enough": None if soc_at_end is None else soc_at_end > cutoff,
+        "cutoff_pct": cutoff,
+    }
+
+
 @app.get("/api/outages/providers")
 async def providers():
     reg = load_registry()
@@ -202,19 +299,6 @@ async def _days_for(settings, now: datetime) -> tuple[list, str]:
         except Exception as e:
             return ScheduleStore().around(now), f"помилка API: {type(e).__name__}"
     return ScheduleStore().around(now), "manual"
-
-
-def _battery_draw_w(rows: list[dict], avg_load_w: float) -> tuple[float, str]:
-    """Скільки насправді тягнеться з АКБ під час відключення.
-
-    Під час розряду беремо виміряну потужність АКБ — вона вже містить і власне
-    споживання інвертора. Поза відключенням його доводиться додавати оцінкою.
-    """
-    discharge = [r["battery_w"] for r in rows if (r.get("battery_w") or 0) > 50]
-    if discharge:
-        return sum(discharge) / len(discharge), "виміряно під час розряду"
-    idle_w = load_config().inverter.idle_power_kw * 1000
-    return avg_load_w + idle_w, "оцінка: навантаження + власне споживання"
 
 
 def _api_provider(provider_id: str) -> Provider:
@@ -263,21 +347,38 @@ async def schedule():
 
     window, start, end = nxt
     rows = app.state.storage.history(hours=24, limit=2000)
-    loads = [r["load_w"] for r in rows if r.get("load_w")]
-    avg_load = sum(loads) / len(loads) if loads else 0.0
-    draw_w, draw_source = _battery_draw_w(rows, avg_load)
+    sample = app.state.poller.last or {}
+    inv = load_config().inverter
+    profile = _profile()
+    if profile is not None:
+        # Беремо очікуване споживання саме тих годин, на які випадає вікно,
+        # і обережну оцінку — резерв не можна планувати за оптимістичним середнім.
+        avg_load = profile.expected_w(max(now, start), end, conservative=True)
+        basis = f"профіль {max(now, start):%H:%M}–{end:%H:%M}"
+    else:
+        avg_load = _recent_load_w(sample, rows)
+        basis = "середнє за останні зчитування"
+    draw_w = battery_draw_w(avg_load, inv.battery_overhead_w)
+    draw_source = f"{basis}: {round(avg_load)} Вт + {round(inv.battery_overhead_w)} Вт інвертора"
 
-    soc_now = (app.state.poller.last or {}).get("soc")
+    soc_now = sample.get("soc")
     active = start <= now < end
     hours_left = max(0.0, (end - max(now, start)).total_seconds() / 3600)
 
+    # До початку вікна заряд теж не стоїть на місці: інвертор тихо тягне з АКБ,
+    # навіть поки дім живиться від мережі.
+    soc_at_start = soc_now
+    if soc_now is not None and not active:
+        soc_at_start = round(soc_after_idle(
+            soc_now, max(0.0, (start - now).total_seconds() / 3600), inv.battery_idle_w, usable), 1)
+
     soc_after = depletes_at = None
-    if soc_now is not None and usable > 0:
-        drop = draw_w / 1000 * hours_left / usable * 100
-        soc_after = round(soc_now - drop, 1)
+    if soc_at_start is not None and usable > 0:
+        drop = soc_drop_pct(draw_w, hours_left, usable)
+        soc_after = round(soc_at_start - drop, 1)
         if soc_after < cutoff and drop > 0:
             # Коли заряд дійде до відсічки — інвертор зупинить розряд саме тут.
-            hours_to_cutoff = (soc_now - cutoff) / 100 * usable / (draw_w / 1000)
+            hours_to_cutoff = (soc_at_start - cutoff) / 100 * usable / (draw_w / 1000)
             depletes_at = (max(now, start) + timedelta(hours=hours_to_cutoff)).isoformat(timespec="minutes")
 
     out["next"] = {
@@ -292,6 +393,7 @@ async def schedule():
         "draw_source": draw_source,
         "required_soc_pct": required_soc_pct(window.hours, draw_w, usable, cutoff),
         "soc_now": soc_now,
+        "soc_at_start_pct": soc_at_start,
         "soc_after_pct": soc_after,
         "cutoff_pct": cutoff,
         "depletes_at": depletes_at,

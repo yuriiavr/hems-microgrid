@@ -184,6 +184,17 @@ export function Outages({ schedule, group }: { schedule: Schedule | null; group:
                 <div className="k">Заряд після</div>
                 <div className="mono" style={{ display: 'flex', alignItems: 'baseline', gap: 8, marginTop: 4 }}>
                   <span style={{ fontSize: 15, color: 'var(--ink-3)' }}>{next.soc_now ?? '—'}%</span>
+                  {/* Поки чекаємо на вікно, інвертор тихо тягне з АКБ — показуємо,
+                      з чим воно реально почнеться, а не з нинішнім зарядом. */}
+                  {next.soc_at_start_pct !== null && next.soc_now !== null
+                    && Math.abs(next.soc_at_start_pct - next.soc_now) >= 0.5 && (
+                    <>
+                      <span style={{ color: 'var(--ink-4)' }}>→</span>
+                      <span style={{ fontSize: 15, color: 'var(--ink-3)' }} title="заряд на початок вікна">
+                        {next.soc_at_start_pct}%
+                      </span>
+                    </>
+                  )}
                   <span style={{ color: 'var(--ink-4)' }}>→</span>
                   <span style={{ fontSize: 24, fontWeight: 600, color: next.depletes_at ? 'var(--crit)' : 'var(--bat-bright)' }}>
                     {next.soc_after_pct ?? '—'}%

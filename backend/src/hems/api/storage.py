@@ -73,6 +73,15 @@ class Storage:
         ).fetchall()
         return [dict(r) for r in rows]
 
+    def load_rows(self, days: float = 30) -> list[dict[str, Any]]:
+        """Час і навантаження без проріджування — для побудови профілю споживання."""
+        since = (datetime.now() - timedelta(days=days)).isoformat(timespec="seconds")
+        rows = self._db.execute(
+            "SELECT ts, load_w FROM telemetry WHERE ts >= ? AND load_w IS NOT NULL ORDER BY ts",
+            (since,),
+        ).fetchall()
+        return [dict(r) for r in rows]
+
     def last(self) -> dict[str, Any] | None:
         row = self._db.execute(
             "SELECT payload FROM telemetry ORDER BY ts DESC LIMIT 1"

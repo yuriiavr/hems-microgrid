@@ -100,7 +100,7 @@ export type NextWindow = {
   in_minutes: number; active: boolean
   avg_load_w: number; draw_w: number; draw_source: string
   required_soc_pct: number | null; soc_now: number | null
-  soc_after_pct: number | null; cutoff_pct: number; depletes_at: string | null
+  soc_at_start_pct: number | null; soc_after_pct: number | null; cutoff_pct: number; depletes_at: string | null
 }
 export type Schedule = { days: DaySchedule[]; next: NextWindow | null; origin: string }
 
@@ -148,3 +148,19 @@ export const getHouses = (providerId: string, streetId: number) =>
   json<House[]>(`/api/outages/houses?provider_id=${encodeURIComponent(providerId)}&street_id=${streetId}`)
 export const findGroup = (providerId: string, streetId: number, houseId: number) =>
   json<GroupLookup>(`/api/outages/find-group?provider_id=${encodeURIComponent(providerId)}&street_id=${streetId}&house_id=${houseId}`)
+
+export type OutageNow = {
+  active: boolean
+  kind?: 'planned' | 'emergency'
+  start?: string
+  minutes?: number
+  end?: string | null
+  end_is_guess?: boolean
+  hours_left?: number | null
+  soc_now?: number | null
+  soc_at_end?: number | null
+  enough?: boolean | null
+  cutoff_pct?: number
+}
+
+export const getOutageNow = () => json<OutageNow>('/api/outages/now')

@@ -72,3 +72,35 @@ def test_failed_read_does_not_split_an_outage():
     data[2]["grid_v"] = None  # блок регістрів не відповів
     [outage] = detect(data)
     assert outage.minutes == 60.0 and not outage.ongoing
+
+
+def test_planned_outage_is_recognised_by_schedule():
+    from datetime import datetime
+    from hems.analysis.outages import classify_ongoing
+    windows = [(datetime(2026, 11, 2, 18, 0), datetime(2026, 11, 2, 22, 0))]
+    kind, end = classify_ongoing(datetime(2026, 11, 2, 18, 4), datetime(2026, 11, 2, 19, 0), windows)
+    assert kind == "planned" and end.hour == 22
+
+
+def test_outage_outside_schedule_is_emergency():
+    from datetime import datetime
+    from hems.analysis.outages import classify_ongoing
+    windows = [(datetime(2026, 11, 2, 18, 0), datetime(2026, 11, 2, 22, 0))]
+    kind, end = classify_ongoing(datetime(2026, 11, 2, 9, 0), datetime(2026, 11, 2, 9, 30), windows)
+    assert kind == "emergency" and end is None
+
+
+def test_emergency_end_is_guessed_from_history():
+    from datetime import datetime
+    from hems.analysis.outages import assumed_end
+    data = rows((0, 230.0, 0.0, 100, 300), (10, 0.0, 300.0, 100, 300),
+                (70, 0.0, 300.0, 94, 300), (80, 230.0, 0.0, 94, 300))
+    history = detect(data)
+    guess = assumed_end(datetime(2026, 11, 3, 9, 0), history)
+    assert guess == datetime(2026, 11, 3, 10, 0)  # минуле відключення тривало годину
+
+
+def test_no_guess_without_history():
+    from datetime import datetime
+    from hems.analysis.outages import assumed_end
+    assert assumed_end(datetime(2026, 11, 3, 9, 0), []) is None

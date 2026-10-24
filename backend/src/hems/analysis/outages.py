@@ -147,3 +147,28 @@ def summarise(outages: list[Outage], usable_kwh: float, cutoff_pct: float) -> di
         "usable_kwh": round(usable_kwh, 2),
         "cutoff_pct": cutoff_pct,
     }
+
+
+def classify_ongoing(
+    start: datetime, now: datetime, windows: list[tuple[datetime, datetime]]
+) -> tuple[str, datetime | None]:
+    """Планове відключення чи аварійне, і коли на нього чекати кінця.
+
+    Планове впізнається за збігом із офіційним вікном: тоді кінець відомий.
+    Аварійне в графіку не значиться, і коли дадуть світло — невідомо нікому,
+    тож система мусить поводитись обережніше, а не вдавати, що все гаразд.
+    """
+    for w_start, w_end in windows:
+        # Оператор рідко вимикає хвилина в хвилину, тож допускаємо піврічний зсув
+        if w_start - timedelta(minutes=30) <= start <= w_end and now < w_end + timedelta(minutes=30):
+            return "planned", w_end
+    return "emergency", None
+
+
+def assumed_end(start: datetime, history: list[Outage], quantile: float = 0.8) -> datetime | None:
+    """Коли орієнтовно скінчиться аварійне відключення — за минулими випадками."""
+    done = sorted(o.minutes for o in history if not o.ongoing)
+    if not done:
+        return None
+    idx = min(len(done) - 1, int(round(quantile * (len(done) - 1))))
+    return start + timedelta(minutes=done[idx])

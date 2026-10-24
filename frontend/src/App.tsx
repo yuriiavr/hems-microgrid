@@ -12,6 +12,7 @@ import { Stats } from './pages/Stats'
 import { Health } from './pages/Health'
 import { Settings } from './pages/Settings'
 import { useIsPhone } from './useIsPhone'
+import { OutageBanner } from './components/OutageBanner'
 
 type Page = keyof typeof NAV
 const PAGES = Object.keys(NAV) as Page[]
@@ -70,6 +71,7 @@ export default function App() {
 
   const pages = (
     <>
+      <OutageBanner />
       {error && (
         <div className="card" style={{ borderColor: 'rgba(208,59,59,0.4)', color: 'var(--ink-2)' }}>
           Інвертор не відповідає: {error}

@@ -28,7 +28,9 @@ def _add_events(
     steps = max(1, round(duration_h / dt_h))
     for day in days:
         for _ in range(rng.poisson(per_day)):
-            start = day + pd.Timedelta(hours=rng.uniform(*hours))
+            # Цілі секунди: з дробового часу виходить мітка дрібнішої роздільності,
+            # ніж індекс, і pandas 3 відмовляється її шукати.
+            start = day + pd.Timedelta(seconds=round(rng.uniform(*hours) * 3600))
             i0 = index.searchsorted(start)
             # Короткі події (чайник) розмазуються на крок як середня потужність.
             p[i0 : i0 + steps] += power_kw * min(duration_h / dt_h, 1.0)

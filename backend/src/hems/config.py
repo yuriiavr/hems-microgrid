@@ -66,6 +66,11 @@ class InverterConfig(BaseModel):
     charger_efficiency: float = 0.92
     mppt_efficiency: float = 0.98
     idle_power_kw: float = 0.05
+    # Приховане споживання з АКБ: інвертор бере його повз власний датчик струму,
+    # тож регістр потужності батареї занижує витрату. Виміряно на пілоті 20.10.2026
+    # за дрейфом SOC — у спокої та під інвертуванням воно різне.
+    battery_idle_w: float = 23.0
+    battery_overhead_w: float = 116.0
     max_ac_charge_current_a: float = 80.0
     grid_max_kw: float = 7.0
 

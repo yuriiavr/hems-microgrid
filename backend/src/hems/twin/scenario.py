@@ -55,7 +55,10 @@ def build_synthetic_scenario(
         inclusive="left",
     )
     weather = synthetic_weather(index, seed)
-    pv = pv_dc_power(index, weather, cfg.site, cfg.pv, cfg.inverter.mppt_efficiency)
+    # Без панелей сценарій має бути чесно нульовим по PV, інакше KPI опише
+    # не пілот, а уявний об'єкт із сонячною станцією.
+    pv = (pv_dc_power(index, weather, cfg.site, cfg.pv, cfg.inverter.mppt_efficiency)
+          if cfg.pv.installed else pd.Series(0.0, index=index))
     load = synthetic_load(index, cfg.household.daily_energy_kwh, seed + 1)
     tariff = make_tariff(cfg.tariff, index, seed + 2)
     outages = generate_outages(t_start, index[-1], cfg.outages, seed + 3)

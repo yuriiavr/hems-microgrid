@@ -36,7 +36,10 @@ inverter:
   inverter_efficiency: 0.93
   charger_efficiency: 0.92
   mppt_efficiency: 0.98
-  idle_power_kw: 0.05           # (!) власне споживання
+  idle_power_kw: 0.05           # власне споживання з мережі, виміряно: 48 Вт
+  # Скільки інвертор тягне з АКБ повз свій датчик (виміряно 20.10.2026 за дрейфом SOC):
+  battery_idle_w: 23            # у спокої, коли дім живиться від мережі
+  battery_overhead_w: 116       # під час інвертування, понад саме навантаження
   max_ac_charge_current_a: 80   # holding 38, зчитано з інвертора
   grid_max_kw: 7.0
 
