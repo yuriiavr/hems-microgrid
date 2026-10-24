@@ -53,6 +53,7 @@ export type State = {
 
 export type Settings = {
   mode: 'reserve_only' | 'optimize'
+  control_mode: 'off' | 'shadow' | 'active'
   tariff_kind: 'flat' | 'two_zone' | 'three_zone' | 'dynamic'
   base_price_uah: number
   reserve_soc_pct: number
@@ -164,3 +165,19 @@ export type OutageNow = {
 }
 
 export const getOutageNow = () => json<OutageNow>('/api/outages/now')
+
+export type Decision = {
+  at: string; charge: boolean; reason: string
+  soc_pct: number | null; required_soc_pct: number | null
+  cheap_hour: boolean; outage_now: boolean
+  window_start: string | null; window_end: string | null
+  applied?: boolean
+}
+export type Control = {
+  mode: 'off' | 'shadow' | 'active'
+  writes_registers: boolean
+  current: Decision | null
+  recent: Decision[]
+}
+
+export const getControl = () => json<Control>('/api/control')

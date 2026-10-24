@@ -32,6 +32,14 @@ CREATE TABLE IF NOT EXISTS telemetry (
     payload       TEXT NOT NULL
 );
 CREATE INDEX IF NOT EXISTS telemetry_ts ON telemetry (ts);
+
+CREATE TABLE IF NOT EXISTS decisions (
+    ts       TEXT PRIMARY KEY,
+    charge   INTEGER NOT NULL,
+    reason   TEXT NOT NULL,
+    applied  INTEGER NOT NULL DEFAULT 0,
+    payload  TEXT NOT NULL
+);
 """
 
 COLUMNS = ("status", "soc", "battery_v", "battery_w", "load_w", "grid_w",
@@ -72,6 +80,20 @@ class Storage:
             (since,),
         ).fetchall()
         return [dict(r) for r in rows]
+
+    def add_decision(self, decision: dict[str, Any], applied: bool) -> None:
+        self._db.execute(
+            "INSERT OR REPLACE INTO decisions (ts, charge, reason, applied, payload) VALUES (?,?,?,?,?)",
+            (decision["at"], int(decision["charge"]), decision["reason"], int(applied),
+             json.dumps(decision, ensure_ascii=False)),
+        )
+        self._db.commit()
+
+    def recent_decisions(self, limit: int = 50) -> list[dict[str, Any]]:
+        rows = self._db.execute(
+            "SELECT payload, applied FROM decisions ORDER BY ts DESC LIMIT ?", (limit,)
+        ).fetchall()
+        return [{**json.loads(r["payload"]), "applied": bool(r["applied"])} for r in rows]
 
     def load_rows(self, days: float = 30) -> list[dict[str, Any]]:
         """Час і навантаження без проріджування — для побудови профілю споживання."""

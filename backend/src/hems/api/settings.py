@@ -21,6 +21,9 @@ class UserSettings(BaseModel):
     # reserve_only — інвертор лише резерв на відключення, АКБ тримається зарядженою;
     # optimize — планувальник може розряджати АКБ заради тарифу, але не нижче резерву.
     mode: Literal["reserve_only", "optimize"] = "reserve_only"
+    # off — контур мовчить; shadow — рахує й пише в журнал, нічого не змінюючи;
+    # active — дозволено писати в регістри інвертора (поки не реалізовано).
+    control_mode: Literal["off", "shadow", "active"] = "shadow"
     tariff_kind: Literal["flat", "two_zone", "three_zone", "dynamic"] = "two_zone"
     base_price_uah: float = Field(4.32, gt=0)
     reserve_soc_pct: float = Field(30, ge=0, le=100)

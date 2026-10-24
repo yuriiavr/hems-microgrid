@@ -3,6 +3,7 @@ import { getGroups, getProviders, getSettings, putSettings, type Catalog, type G
 import { Dropdown } from '../components/Dropdown'
 import { AddressLookup } from '../components/AddressLookup'
 import { ScheduleEditor } from '../components/ScheduleEditor'
+import { ControlPanel } from '../components/ControlPanel'
 
 const MODES: { id: S['mode']; title: string; note: string }[] = [
   { id: 'reserve_only', title: 'Тільки резерв', note: 'Інвертор потрібен лише на час відключень. Батарея тримається зарядженою.' },
@@ -159,6 +160,8 @@ export function Settings({ cutoff, recommended, onSaved }: {
           </p>
         </section>
       </div>
+
+      <ControlPanel />
 
       <div style={{ display: 'flex', gap: 12 }}>
         <button onClick={save} className="btn-green" style={{

@@ -109,3 +109,25 @@ def make_tariff(cfg: TariffConfig, index: pd.DatetimeIndex, seed: int = 0) -> Ta
         case "dynamic":
             return synthetic_dynamic(index, cfg.base_price_uah, seed)
     raise ValueError(f"Невідомий тариф: {cfg.kind}")
+
+
+def cheap_hours(tariff: Tariff, threshold: float = 1.05) -> set[int]:
+    """Години доби, коли електрика найдешевша.
+
+    Контур керування за ними вирішує, коли вигідно заряджати АКБ від мережі.
+    Для однозонного тарифу дешевих годин немає — заряд там не вигідніший уночі.
+    """
+    import numpy as np
+
+    hours = np.arange(24)
+    if isinstance(tariff, TimeOfUseTariff):
+        coef = tariff.coefficients(hours)
+    elif isinstance(tariff, DynamicTariff):
+        by_hour = tariff.series.groupby(tariff.series.index.hour).mean()
+        coef = np.array([by_hour.get(h, by_hour.mean()) for h in hours])
+    else:
+        return set()
+    lowest = coef.min()
+    if lowest >= coef.max():
+        return set()
+    return {int(h) for h in hours[coef <= lowest * threshold]}

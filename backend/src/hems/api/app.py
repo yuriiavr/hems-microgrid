@@ -8,12 +8,14 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import time
+import logging
 import os
 from contextlib import asynccontextmanager
 from pathlib import Path
 
 from fastapi import FastAPI, HTTPException, WebSocket, WebSocketDisconnect
 from fastapi.middleware.cors import CORSMiddleware
+import pandas as pd
 from fastapi.staticfiles import StaticFiles
 
 from datetime import date as Date, datetime, timedelta
@@ -26,6 +28,8 @@ from hems.analysis.energy import (
     soc_drop_pct,
 )
 from hems.analysis.profile import LoadProfile, build as build_profile
+from hems.control.loop import ControlDecision, decide
+from hems.tariffs import cheap_hours, make_tariff
 from hems.analysis.outages import (
     assumed_end,
     classify_ongoing,
@@ -43,6 +47,7 @@ from hems.outages.schedule import DaySchedule, ScheduleStore, next_window, requi
 
 PORT_PATH = os.environ.get("HEMS_PORT", "/dev/growatt")
 DIST = Path(__file__).resolve().parents[4] / "frontend" / "dist"
+log = logging.getLogger(__name__)
 
 
 @asynccontextmanager
@@ -52,11 +57,14 @@ async def lifespan(app: FastAPI):
     app.state.poller = Poller(
         PORT_PATH, app.state.storage, interval_s=app.state.settings.poll_interval_s
     )
-    task = asyncio.create_task(app.state.poller.run())
+    app.state.last_decision = None
+    tasks = [asyncio.create_task(app.state.poller.run()), asyncio.create_task(_control_loop())]
     yield
-    task.cancel()
-    with contextlib.suppress(asyncio.CancelledError):
-        await task
+    for task in tasks:
+        task.cancel()
+    for task in tasks:
+        with contextlib.suppress(asyncio.CancelledError):
+            await task
     app.state.storage.close()
 
 
@@ -199,6 +207,81 @@ def _planned(provider: Provider) -> dict:
     raw = yasno.planned(provider.region_id, provider.dso_id)
     _SCHEDULE_CACHE[key] = (now, raw)
     return raw
+
+
+CONTROL_EVERY_S = 600  # рішення раз на 10 хв: частіше немає сенсу, тариф годинний
+
+
+def _cheap_hours() -> set[int]:
+    """Години дешевої зони за обраним тарифом."""
+    cfg = load_config()
+    cfg.tariff.kind = app.state.settings.tariff_kind
+    cfg.tariff.base_price_uah = app.state.settings.base_price_uah
+    index = pd.date_range(datetime.now().replace(hour=0, minute=0, second=0, microsecond=0),
+                          periods=24, freq="h")
+    return cheap_hours(make_tariff(cfg.tariff, index))
+
+
+async def _decide_now() -> ControlDecision:
+    """Збирає стан і питає контур, чи дозволяти зараз заряд від мережі."""
+    now = datetime.now()
+    sample = app.state.poller.last or {}
+    usable, cutoff = _battery_limits()
+    inv = load_config().inverter
+
+    days, _ = await _days_for(app.state.settings, now)
+    nxt = next_window(days, now)
+    window = (nxt[1], nxt[2]) if nxt else None
+    grid_v = sample.get("grid_v")
+
+    return decide(
+        now=now,
+        soc_pct=sample.get("soc"),
+        outage_now=grid_v is not None and grid_v < 150,
+        next_window=window,
+        cheap_hours=_cheap_hours(),
+        profile=_profile(),
+        fallback_load_w=_recent_load_w(sample, app.state.storage.history(hours=2, limit=400)),
+        overhead_w=inv.battery_overhead_w,
+        usable_kwh=usable,
+        cutoff_pct=cutoff,
+    )
+
+
+async def _control_loop() -> None:
+    """Тіньовий режим: рахує рішення й пише в журнал, інвертора не чіпає.
+
+    Запис у регістри зʼявиться лише після того, як власник подивиться журнал
+    і погодиться з рішеннями — саме для цього тіньовий режим і потрібен.
+    """
+    previous: str | None = None
+    # Перше рішення без жодного зчитування — беззмістовне: контур не знає заряду.
+    while app.state.poller.last is None:
+        await asyncio.sleep(5)
+    while True:
+        try:
+            if app.state.settings.control_mode != "off":
+                d = await _decide_now()
+                # Пишемо зміну рішення й у будь-якому разі раз на годину.
+                if d.reason != previous or d.at.endswith(":00"):
+                    app.state.storage.add_decision(d.as_dict(), applied=False)
+                    previous = d.reason
+                app.state.last_decision = d
+        except Exception as e:  # контур не має права впасти разом зі збором телеметрії
+            log.warning("контур керування: %s: %s", type(e).__name__, e)
+        await asyncio.sleep(CONTROL_EVERY_S)
+
+
+@app.get("/api/control")
+async def control():
+    """Поточне рішення контуру і журнал останніх."""
+    current = getattr(app.state, "last_decision", None)
+    return {
+        "mode": app.state.settings.control_mode,
+        "writes_registers": False,  # поки що тільки тінь
+        "current": current.as_dict() if current else None,
+        "recent": app.state.storage.recent_decisions(40),
+    }
 
 
 @app.get("/api/profile")
