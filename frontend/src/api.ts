@@ -202,3 +202,13 @@ export const putAppliances = (items: Appliance[]) =>
     method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(items),
   })
 export const getShedding = () => json<Shedding>('/api/ha/shedding')
+
+export type HaConfigResult = { saved: boolean; connected: boolean; error: string | null; entities: number }
+
+export const putHaConfig = (url: string, token: string) =>
+  json<HaConfigResult>('/api/ha/config', {
+    method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ url, token }),
+  })
+export const haSwitch = (entityId: string, on: boolean) =>
+  json<{ entity_id: string; on: boolean }>(
+    `/api/ha/switch?entity_id=${encodeURIComponent(entityId)}&on=${on}`, { method: 'POST' })

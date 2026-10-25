@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react'
 import {
-  getAppliances, getHaStatus, getShedding, putAppliances,
+  getAppliances, getHaStatus, getShedding, haSwitch, putAppliances, putHaConfig,
   type Appliance, type ApplianceRule, type HaStatus, type Shedding,
 } from '../api'
 
@@ -10,109 +10,171 @@ const RULES: { id: ApplianceRule; label: string; note: string }[] = [
   { id: 'if_short', label: 'Якщо заряду бракує', note: 'вимкнеться, лише коли прогноз каже, що не дотягнемо' },
 ]
 
+/** Підключення й керування приладами без жодного рядка коду:
+    адреса, токен, перевірка — і далі прилади просто в списку. */
 export function HomeAssistant() {
   const [status, setStatus] = useState<HaStatus | null>(null)
   const [items, setItems] = useState<Appliance[]>([])
   const [shedding, setShedding] = useState<Shedding | null>(null)
+  const [url, setUrl] = useState('http://localhost:8123')
+  const [token, setToken] = useState('')
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState<string | null>(null)
   const [saved, setSaved] = useState(false)
 
-  useEffect(() => {
+  const refresh = () => {
     getHaStatus().then(setStatus).catch(() => {})
     getAppliances().then(setItems).catch(() => {})
     getShedding().then(setShedding).catch(() => {})
-  }, [])
-
+  }
+  useEffect(refresh, [])
   if (!status) return <div className="card">Завантаження…</div>
 
-  const ruleOf = (id: string): ApplianceRule =>
-    items.find((a) => a.entity_id === id)?.rule ?? 'keep'
+  const connect = async () => {
+    setBusy(true); setError(null)
+    try {
+      const r = await putHaConfig(url, token)
+      if (!r.connected) setError(r.error ?? 'не вдалось підключитись')
+      else { setToken(''); refresh() }
+    } catch { setError('сервер не відповів') } finally { setBusy(false) }
+  }
 
+  const toggle = async (entityId: string, on: boolean) => {
+    setBusy(true)
+    try { await haSwitch(entityId, on); refresh() }
+    catch { setError('не вдалось перемкнути прилад') } finally { setBusy(false) }
+  }
+
+  const ruleOf = (id: string): ApplianceRule => items.find((a) => a.entity_id === id)?.rule ?? 'keep'
   const setRule = (e: { entity_id: string; name: string }, rule: ApplianceRule) => {
     const rest = items.filter((a) => a.entity_id !== e.entity_id)
     setItems(rule === 'keep' ? rest : [...rest, { entity_id: e.entity_id, name: e.name, rule, power_w: 0 }])
     setSaved(false)
   }
 
+  const field = {
+    font: 'inherit', padding: '9px 11px', borderRadius: 10, fontSize: 14,
+    border: '1px solid rgba(255,255,255,0.08)', background: 'var(--well)', color: 'var(--ink)',
+  } as const
+
   return (
     <section className="card" style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
       <div className="row-split">
         <h2>Home Assistant</h2>
-        <span className={`badge ${status.connected ? 'ok' : 'bad'}`} style={{
+        <span style={{
           padding: '5px 11px', borderRadius: 999, fontSize: 12, fontWeight: 600,
-          border: '1px solid var(--line)', color: status.connected ? 'var(--bat-bright)' : 'var(--crit)',
-        }}>
-          {status.connected ? 'підключено' : status.configured ? 'немає звʼязку' : 'не налаштовано'}
-        </span>
+          border: '1px solid var(--line)',
+          color: status.connected ? 'var(--bat-bright)' : 'var(--ink-3)',
+        }}>{status.connected ? 'підключено' : 'не підключено'}</span>
       </div>
 
-      {status.error && <p className="hint" style={{ color: 'var(--crit)' }}>{status.error}</p>}
-
       {!status.connected ? (
-        <p className="hint">
-          Вкажіть адресу й токен Home Assistant у <code>data/settings.json</code>, щоб система
-          могла керувати приладами під час відключень.
-        </p>
-      ) : !status.entities.length ? (
-        <p className="hint">
-          Керованих приладів не знайдено. Службові перемикачі самих пристроїв
-          (LED, автооновлення) система свідомо не показує — вимикати їх безглуздо.
-        </p>
-      ) : (
         <>
           <p className="hint">
-            Для кожного приладу оберіть, що з ним робити, коли зникає світло.
+            Щоб система могла вимикати прилади під час відключень, під'єднайте Home Assistant.
+            Токен створюється в ньому: ваше ім'я внизу ліворуч → <b>Безпека</b> →
+            <b> Long-lived access tokens</b> → <i>Create token</i>.
           </p>
-          {status.entities.map((e) => (
-            <div key={e.entity_id} style={{
-              padding: '12px 14px', borderRadius: 14, background: 'var(--row)',
-              display: 'flex', flexDirection: 'column', gap: 9,
-            }}>
-              <div className="row-split" style={{ alignItems: 'baseline' }}>
-                <div>
-                  <b style={{ fontSize: 14 }}>{e.name}</b>
-                  <span className="mono" style={{ color: 'var(--ink-4)', fontSize: 11, marginLeft: 8 }}>
-                    {e.entity_id}
-                  </span>
-                </div>
-                <span className="hint">зараз {e.state === 'on' ? 'увімкнено' : 'вимкнено'}</span>
-              </div>
-              <div className="seg" style={{ background: 'var(--well)' }}>
-                {RULES.map((r) => (
-                  <button key={r.id} aria-pressed={ruleOf(e.entity_id) === r.id}
-                          onClick={() => setRule(e, r.id)}
-                          style={{ padding: '7px 10px', fontSize: 12.5 }} title={r.note}>
-                    {r.label}
-                  </button>
-                ))}
-              </div>
-            </div>
-          ))}
-
+          <label style={{ display: 'grid', gap: 5, fontSize: 13, color: 'var(--ink-3)' }}>
+            Адреса
+            <input value={url} onChange={(e) => setUrl(e.target.value)}
+                   placeholder="http://localhost:8123" style={field} />
+          </label>
+          <label style={{ display: 'grid', gap: 5, fontSize: 13, color: 'var(--ink-3)' }}>
+            Токен
+            <input value={token} onChange={(e) => setToken(e.target.value)} type="password"
+                   placeholder="вставте довгий токен із Home Assistant" style={field} />
+          </label>
+          {error && <p className="hint" style={{ color: 'var(--crit)' }}>{error}</p>}
           <button className="btn-green" style={{ alignSelf: 'flex-start' }}
-                  onClick={async () => {
-                    setItems(await putAppliances(items))
-                    setShedding(await getShedding())
-                    setSaved(true)
-                  }}>
-            {saved ? 'Збережено' : 'Зберегти правила'}
+                  onClick={connect} disabled={busy || !url || !token}>
+            {busy ? 'Перевіряю…' : 'Підключити'}
           </button>
         </>
-      )}
+      ) : (
+        <>
+          {error && <p className="hint" style={{ color: 'var(--crit)' }}>{error}</p>}
 
-      {shedding && (
-        <div className="tile">
-          <div className="k">План скидання просто зараз</div>
-          <div className="v" style={{ fontSize: 15 }}>
-            {shedding.outage
-              ? shedding.actions.length
-                ? `вимкнути ${shedding.actions.filter((a) => a.turn_off).length} прилад(ів), звільнить ~${shedding.saved_w} Вт`
-                : 'нічого вимикати не треба'
-              : 'світло є — скидання не потрібне'}
-          </div>
-          <div className="hint" style={{ marginTop: 6 }}>
-            Режим «{shedding.mode}»: система поки лише рахує план і нічого не вимикає.
-          </div>
-        </div>
+          {!status.entities.length ? (
+            <p className="hint">
+              Керованих приладів не знайдено. Службові перемикачі самих пристроїв
+              (LED, автооновлення) система свідомо не показує.
+            </p>
+          ) : (
+            <>
+              <p className="hint">
+                Перемикач вмикає прилад просто зараз. Правило нижче каже, що робити
+                з ним під час відключення.
+              </p>
+              {status.entities.map((e) => (
+                <div key={e.entity_id} style={{
+                  padding: '12px 14px', borderRadius: 14, background: 'var(--row)',
+                  display: 'flex', flexDirection: 'column', gap: 9,
+                }}>
+                  <div className="row-split" style={{ alignItems: 'center' }}>
+                    <div style={{ minWidth: 0 }}>
+                      <b style={{ fontSize: 14 }}>{e.name}</b>
+                      <span className="mono" style={{ color: 'var(--ink-4)', fontSize: 11, marginLeft: 8 }}>
+                        {e.entity_id}
+                      </span>
+                    </div>
+                    <button onClick={() => toggle(e.entity_id, e.state !== 'on')} disabled={busy}
+                            aria-pressed={e.state === 'on'}
+                            style={{
+                              width: 52, height: 30, borderRadius: 999, border: 0, cursor: 'pointer',
+                              padding: 3, flex: 'none', display: 'flex',
+                              justifyContent: e.state === 'on' ? 'flex-end' : 'flex-start',
+                              background: e.state === 'on' ? 'var(--bat)' : 'rgba(255,255,255,0.12)',
+                            }} title={e.state === 'on' ? 'вимкнути' : 'увімкнути'}>
+                      <span style={{ width: 24, height: 24, borderRadius: '50%', background: '#fff' }} />
+                    </button>
+                  </div>
+                  <div className="seg" style={{ background: 'var(--well)' }}>
+                    {RULES.map((r) => (
+                      <button key={r.id} aria-pressed={ruleOf(e.entity_id) === r.id}
+                              onClick={() => setRule(e, r.id)}
+                              style={{ padding: '7px 10px', fontSize: 12.5 }} title={r.note}>
+                        {r.label}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              ))}
+              <button className="btn-green" style={{ alignSelf: 'flex-start' }}
+                      onClick={async () => {
+                        setItems(await putAppliances(items))
+                        setShedding(await getShedding())
+                        setSaved(true)
+                      }}>
+                {saved ? 'Збережено' : 'Зберегти правила'}
+              </button>
+            </>
+          )}
+
+          {shedding && (
+            <div className="tile">
+              <div className="k">План скидання просто зараз</div>
+              <div className="v" style={{ fontSize: 15 }}>
+                {shedding.outage
+                  ? shedding.actions.filter((a) => a.turn_off).length
+                    ? `вимкнути ${shedding.actions.filter((a) => a.turn_off).length} прилад(ів) · звільнить ~${shedding.saved_w} Вт`
+                    : 'нічого вимикати не треба'
+                  : 'світло є — скидання не потрібне'}
+              </div>
+              <div className="hint" style={{ marginTop: 6 }}>
+                Режим «{shedding.mode}»: система лише рахує план і поки нічого не вимикає сама.
+              </div>
+            </div>
+          )}
+
+          <button onClick={async () => { await putHaConfig('', ''); refresh() }}
+                  style={{
+                    alignSelf: 'flex-start', border: '1px solid var(--line)', background: 'transparent',
+                    color: 'var(--ink-3)', borderRadius: 10, padding: '7px 12px', fontSize: 13, cursor: 'pointer',
+                  }}>
+            Відключити Home Assistant
+          </button>
+        </>
       )}
     </section>
   )

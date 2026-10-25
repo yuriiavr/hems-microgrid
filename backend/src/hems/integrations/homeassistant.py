@@ -47,6 +47,10 @@ class HomeAssistant:
         try:
             r = requests.request(method, f"{self.base_url}{path}", headers=self._headers,
                                  json=payload, timeout=self.timeout_s)
+        except UnicodeEncodeError as e:
+            # Заголовки HTTP лише ASCII: кирилиця чи «розумні» лапки з буфера
+            # обміну інакше валять запит нечитабельною помилкою кодування.
+            raise HomeAssistantError("токен містить недопустимі символи — скопіюйте його ще раз") from e
         except requests.RequestException as e:
             raise HomeAssistantError(f"немає звʼязку з Home Assistant: {e}") from e
         if r.status_code == 401:

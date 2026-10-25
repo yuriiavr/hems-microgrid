@@ -40,6 +40,8 @@ from hems.analysis.outages import (
     summarise,
 )
 from hems.api.poller import Poller
+from pydantic import BaseModel
+
 from hems.api.settings import UserSettings
 from hems.api.storage import Storage
 from hems.config import load_config
@@ -169,11 +171,16 @@ async def equipment():
 
 @app.get("/api/settings")
 async def get_settings():
-    return app.state.settings.model_dump()
+    data = app.state.settings.model_dump()
+    # Токен назовні не віддаємо: інтерфейсу досить знати, що він заданий.
+    data["ha_token"] = "********" if data.get("ha_token") else ""
+    return data
 
 
 @app.put("/api/settings")
 async def put_settings(new: UserSettings):
+    if new.ha_token == "********":
+        new.ha_token = app.state.settings.ha_token  # маска замість токена — лишаємо старий
     new.save()
     app.state.settings = new
     app.state.poller.interval_s = new.poll_interval_s
@@ -284,6 +291,52 @@ async def control():
         "current": current.as_dict() if current else None,
         "recent": app.state.storage.recent_decisions(40),
     }
+
+
+class HaConfig(BaseModel):
+    """Адреса й токен Home Assistant — приходять з інтерфейсу, не з файлу."""
+
+    url: str = ""
+    token: str = ""
+
+
+@app.put("/api/ha/config")
+async def put_ha_config(cfg: HaConfig):
+    """Зберігає підключення, попередньо перевіривши його.
+
+    Поганий токен не записуємо: інакше інтеграція тихо не працюватиме, а
+    користувач думатиме, що все гаразд.
+    """
+    st = app.state.settings
+    url, token = cfg.url.strip().rstrip("/"), cfg.token.strip()
+    if not url or not token:
+        st.ha_url, st.ha_token = "", ""
+        st.save()
+        return {"saved": True, "connected": False, "error": None, "entities": 0}
+
+    client = HomeAssistant(url, token)
+    try:
+        await asyncio.to_thread(client.ping)
+        entities = await asyncio.to_thread(client.entities)
+    except HomeAssistantError as e:
+        return {"saved": False, "connected": False, "error": str(e), "entities": 0}
+
+    st.ha_url, st.ha_token = url, token
+    st.save()
+    return {"saved": True, "connected": True, "error": None, "entities": len(entities)}
+
+
+@app.post("/api/ha/switch")
+async def ha_switch(entity_id: str, on: bool):
+    """Увімкнути чи вимкнути прилад просто з нашого інтерфейсу."""
+    client = _ha()
+    if client is None:
+        raise HTTPException(400, "Home Assistant не підключено")
+    try:
+        await asyncio.to_thread(client.turn, entity_id, on)
+    except HomeAssistantError as e:
+        raise HTTPException(502, str(e)) from e
+    return {"entity_id": entity_id, "on": on}
 
 
 def _ha() -> HomeAssistant | None:
