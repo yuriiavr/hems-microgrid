@@ -29,6 +29,8 @@ from hems.analysis.energy import (
 )
 from hems.analysis.profile import LoadProfile, build as build_profile
 from hems.control.loop import ControlDecision, decide
+from hems.control.shedding import Appliance, plan as plan_shedding, saved_w
+from hems.integrations.homeassistant import HomeAssistant, HomeAssistantError
 from hems.tariffs import cheap_hours, make_tariff
 from hems.analysis.outages import (
     assumed_end,
@@ -281,6 +283,73 @@ async def control():
         "writes_registers": False,  # поки що тільки тінь
         "current": current.as_dict() if current else None,
         "recent": app.state.storage.recent_decisions(40),
+    }
+
+
+def _ha() -> HomeAssistant | None:
+    """Клієнт Home Assistant, якщо інтеграція налаштована."""
+    st = app.state.settings
+    if not st.ha_url or not st.ha_token:
+        return None
+    return HomeAssistant(st.ha_url, st.ha_token)
+
+
+@app.get("/api/ha/status")
+async def ha_status():
+    """Чи є звʼязок з Home Assistant і які прилади він бачить."""
+    client = _ha()
+    if client is None:
+        return {"configured": False, "connected": False, "error": None, "entities": []}
+    try:
+        message = await asyncio.to_thread(client.ping)
+        entities = await asyncio.to_thread(client.entities)
+    except HomeAssistantError as e:
+        return {"configured": True, "connected": False, "error": str(e), "entities": []}
+    return {
+        "configured": True, "connected": True, "error": None, "message": message,
+        "entities": [{"entity_id": e.entity_id, "name": e.name, "state": e.state, "domain": e.domain}
+                     for e in entities],
+    }
+
+
+@app.put("/api/ha/appliances")
+async def put_appliances(items: list[Appliance]):
+    """Правила для приладів: що вимикати під час відключення, а що ніколи."""
+    st = app.state.settings
+    st.appliances = items
+    st.save()
+    return [a.model_dump() if hasattr(a, "model_dump") else a.__dict__ for a in items]
+
+
+@app.get("/api/ha/shedding")
+async def shedding():
+    """План скидання навантаження просто зараз."""
+    st = app.state.settings
+    sample = app.state.poller.last or {}
+    grid_v = sample.get("grid_v")
+    outage = grid_v is not None and grid_v < 150
+
+    enough = None
+    if outage:
+        now_state = await outage_now()
+        enough = now_state.get("enough")
+
+    on_now: set[str] | None = None
+    client = _ha()
+    if client is not None:
+        try:
+            on_now = {e.entity_id for e in await asyncio.to_thread(client.entities) if e.is_on}
+        except HomeAssistantError:
+            on_now = None
+
+    actions = plan_shedding(st.appliances, outage, enough, on_now)
+    return {
+        "mode": st.shedding_mode,
+        "applied": False,  # поки що тільки план; вимикання вмикається окремо
+        "outage": outage,
+        "charge_is_enough": enough,
+        "saved_w": round(saved_w(actions, st.appliances)),
+        "actions": [a.__dict__ for a in actions],
     }
 
 

@@ -1,0 +1,98 @@
+# Дані інвертора в Home Assistant.
+#
+# Підключення: скопіюйте цей файл у теку конфігурації HA
+# (/var/snap/home-assistant-snap/current/) і додайте в configuration.yaml рядок:
+#
+#     rest: !include hems.yaml
+#
+# Після цього перезапустіть Home Assistant.
+#
+# Одне опитування на всі сенсори: HEMS і так читає інвертор щосекунди,
+# а частіше смикати його API немає сенсу.
+
+- resource: http://localhost:8000/api/state
+  scan_interval: 30
+  sensor:
+    - name: "HEMS заряд АКБ"
+      unique_id: hems_battery_soc
+      value_template: "{{ value_json.sample.soc }}"
+      unit_of_measurement: "%"
+      device_class: battery
+      state_class: measurement
+
+    - name: "HEMS споживання дому"
+      unique_id: hems_load_power
+      value_template: "{{ value_json.sample.load_w }}"
+      unit_of_measurement: "W"
+      device_class: power
+      state_class: measurement
+
+    - name: "HEMS мережа"
+      unique_id: hems_grid_power
+      value_template: "{{ value_json.sample.grid_w }}"
+      unit_of_measurement: "W"
+      device_class: power
+      state_class: measurement
+
+    - name: "HEMS потужність АКБ"
+      unique_id: hems_battery_power
+      # Додатна — розряд, відʼємна — заряд (так само, як у регістрі інвертора)
+      value_template: "{{ value_json.sample.battery_w }}"
+      unit_of_measurement: "W"
+      device_class: power
+      state_class: measurement
+
+    - name: "HEMS напруга АКБ"
+      unique_id: hems_battery_voltage
+      value_template: "{{ value_json.sample.battery_v }}"
+      unit_of_measurement: "V"
+      device_class: voltage
+      state_class: measurement
+
+    - name: "HEMS напруга мережі"
+      unique_id: hems_grid_voltage
+      value_template: "{{ value_json.sample.grid_v }}"
+      unit_of_measurement: "V"
+      device_class: voltage
+      state_class: measurement
+
+    - name: "HEMS запас ходу"
+      unique_id: hems_autonomy_hours
+      value_template: "{{ value_json.autonomy.hours if value_json.autonomy else none }}"
+      unit_of_measurement: "h"
+      device_class: duration
+      state_class: measurement
+
+    - name: "HEMS розбаланс комірок"
+      unique_id: hems_cell_spread
+      value_template: >-
+        {% set c = value_json.sample.cells %}
+        {{ ((c | max - c | min) * 1000) | round(0) if c else none }}
+      unit_of_measurement: "mV"
+      state_class: measurement
+
+  binary_sensor:
+    - name: "HEMS світло є"
+      unique_id: hems_grid_present
+      # Головний сенсор для автоматизацій: саме він вимикає зайве при відключенні
+      value_template: "{{ (value_json.sample.grid_v | float(0)) > 150 }}"
+      device_class: power
+
+    - name: "HEMS звʼязок з BMS"
+      unique_id: hems_bms_ok
+      value_template: "{{ value_json.sample.bms_ok == 1 }}"
+      device_class: connectivity
+
+- resource: http://localhost:8000/api/outages/now
+  scan_interval: 60
+  sensor:
+    - name: "HEMS тип відключення"
+      unique_id: hems_outage_kind
+      # «planned» — за графіком, «emergency» — аварійне, кінець невідомий
+      value_template: "{{ value_json.kind if value_json.active else 'none' }}"
+
+    - name: "HEMS заряд на кінець відключення"
+      unique_id: hems_outage_soc_at_end
+      value_template: "{{ value_json.soc_at_end if value_json.active else none }}"
+      unit_of_measurement: "%"
+      device_class: battery

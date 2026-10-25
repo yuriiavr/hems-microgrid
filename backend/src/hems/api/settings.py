@@ -12,6 +12,8 @@ from typing import Literal
 
 from pydantic import BaseModel, Field
 
+from hems.control.shedding import Appliance
+
 from hems.config import load_config
 
 DEFAULT_PATH = Path(__file__).resolve().parents[3] / "data" / "settings.json"
@@ -32,6 +34,14 @@ class UserSettings(BaseModel):
     outage_provider: str = ""
     outage_group: str = ""
     outage_refresh_minutes: int = Field(30, ge=5, le=360)
+
+    # Home Assistant: порожня адреса — інтеграція вимкнена.
+    ha_url: str = ""
+    ha_token: str = ""
+    # off — нічого не чіпати; shadow — рахувати план скидання в журнал;
+    # active — справді вимикати прилади під час відключень.
+    shedding_mode: Literal["off", "shadow", "active"] = "shadow"
+    appliances: list[Appliance] = []
 
     @classmethod
     def load(cls, path: Path | None = None) -> UserSettings:
