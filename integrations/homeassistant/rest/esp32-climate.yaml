@@ -1,0 +1,31 @@
+# Датчик температури та вологості на ESP32.
+#
+# Прошивка віддає JSON із кореня: {"ok":true,"temp":21.7,"humid":76.2}
+# ESPHome тут не використовується, тож HA не знайде його сам — читаємо напряму.
+#
+# Адресу варто закріпити в роутері: після перезавантаження DHCP може видати
+# іншу, і сенсори мовчки стануть недоступними.
+
+- resource: http://192.168.31.233/
+  scan_interval: 60
+  sensor:
+    - name: "ESP32 температура"
+      unique_id: esp32_climate_temperature
+      value_template: "{{ value_json.temp }}"
+      unit_of_measurement: "°C"
+      device_class: temperature
+      state_class: measurement
+
+    - name: "ESP32 вологість"
+      unique_id: esp32_climate_humidity
+      value_template: "{{ value_json.humid }}"
+      unit_of_measurement: "%"
+      device_class: humidity
+      state_class: measurement
+
+  binary_sensor:
+    - name: "ESP32 датчик справний"
+      unique_id: esp32_climate_ok
+      # Прошивка сама повідомляє, чи вдалось зчитати показники
+      value_template: "{{ value_json.ok }}"
+      device_class: problem
