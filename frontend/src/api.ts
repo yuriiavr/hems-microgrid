@@ -181,3 +181,24 @@ export type Control = {
 }
 
 export const getControl = () => json<Control>('/api/control')
+
+export type HaEntity = { entity_id: string; name: string; state: string; domain: string }
+export type HaStatus = {
+  configured: boolean; connected: boolean; error: string | null
+  message?: string; entities: HaEntity[]
+}
+export type ApplianceRule = 'keep' | 'outage' | 'if_short'
+export type Appliance = { entity_id: string; name: string; rule: ApplianceRule; power_w: number }
+export type Shedding = {
+  mode: string; applied: boolean; outage: boolean
+  charge_is_enough: boolean | null; saved_w: number
+  actions: { entity_id: string; name: string; turn_off: boolean; reason: string }[]
+}
+
+export const getHaStatus = () => json<HaStatus>('/api/ha/status')
+export const getAppliances = () => json<Appliance[]>('/api/ha/appliances')
+export const putAppliances = (items: Appliance[]) =>
+  json<Appliance[]>('/api/ha/appliances', {
+    method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(items),
+  })
+export const getShedding = () => json<Shedding>('/api/ha/shedding')

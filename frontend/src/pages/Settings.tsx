@@ -4,6 +4,7 @@ import { Dropdown } from '../components/Dropdown'
 import { AddressLookup } from '../components/AddressLookup'
 import { ScheduleEditor } from '../components/ScheduleEditor'
 import { ControlPanel } from '../components/ControlPanel'
+import { HomeAssistant } from '../components/HomeAssistant'
 
 const MODES: { id: S['mode']; title: string; note: string }[] = [
   { id: 'reserve_only', title: 'Тільки резерв', note: 'Інвертор потрібен лише на час відключень. Батарея тримається зарядженою.' },
@@ -162,6 +163,8 @@ export function Settings({ cutoff, recommended, onSaved }: {
       </div>
 
       <ControlPanel />
+
+      <HomeAssistant />
 
       <div style={{ display: 'flex', gap: 12 }}>
         <button onClick={save} className="btn-green" style={{

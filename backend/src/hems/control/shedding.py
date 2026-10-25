@@ -10,6 +10,8 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import Literal
 
+from pydantic import BaseModel
+
 Rule = Literal["keep", "outage", "if_short"]
 
 RULE_TEXT: dict[Rule, str] = {
@@ -19,8 +21,10 @@ RULE_TEXT: dict[Rule, str] = {
 }
 
 
-@dataclass(frozen=True)
-class Appliance:
+class Appliance(BaseModel):
+    """Прилад під керуванням: правило задає власник, бо лише він знає,
+    без чого вдома можна обійтись."""
+
     entity_id: str
     name: str
     rule: Rule = "keep"

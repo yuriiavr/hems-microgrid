@@ -312,13 +312,18 @@ async def ha_status():
     }
 
 
+@app.get("/api/ha/appliances")
+async def get_appliances():
+    return [a.model_dump() for a in app.state.settings.appliances]
+
+
 @app.put("/api/ha/appliances")
 async def put_appliances(items: list[Appliance]):
     """Правила для приладів: що вимикати під час відключення, а що ніколи."""
     st = app.state.settings
     st.appliances = items
     st.save()
-    return [a.model_dump() if hasattr(a, "model_dump") else a.__dict__ for a in items]
+    return [a.model_dump() for a in items]
 
 
 @app.get("/api/ha/shedding")

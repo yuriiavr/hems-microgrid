@@ -1,8 +1,8 @@
 from hems.control.shedding import Appliance, SheddingAction, plan, saved_w
 
-BOILER = Appliance("switch.boiler", "Бойлер", "outage", 2000)
-PUMP = Appliance("switch.pump", "Насос котла", "keep", 60)
-HEATER = Appliance("climate.heater", "Обігрівач", "if_short", 1500)
+BOILER = Appliance(entity_id="switch.boiler", name="Бойлер", rule="outage", power_w=2000)
+PUMP = Appliance(entity_id="switch.pump", name="Насос котла", rule="keep", power_w=60)
+HEATER = Appliance(entity_id="climate.heater", name="Обігрівач", rule="if_short", power_w=1500)
 ALL = [BOILER, PUMP, HEATER]
 
 
