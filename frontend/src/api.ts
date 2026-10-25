@@ -182,7 +182,11 @@ export type Control = {
 
 export const getControl = () => json<Control>('/api/control')
 
-export type HaEntity = { entity_id: string; name: string; state: string; domain: string }
+export type HaEntity = {
+  entity_id: string; name: string; state: string; domain: string
+  detail?: { on: boolean; mode: string; target_c: number; room_c: number | null } | null
+  error?: string
+}
 export type HaStatus = {
   configured: boolean; connected: boolean; error: string | null
   message?: string; entities: HaEntity[]
@@ -212,3 +216,17 @@ export const putHaConfig = (url: string, token: string) =>
 export const haSwitch = (entityId: string, on: boolean) =>
   json<{ entity_id: string; on: boolean }>(
     `/api/ha/switch?entity_id=${encodeURIComponent(entityId)}&on=${on}`, { method: 'POST' })
+
+export type Devices = { ha_connected: boolean; entities: HaEntity[] }
+export type GreeFound = { ip: string; mac: string; added: boolean }
+
+export const getDevices = () => json<Devices>('/api/devices')
+export const deviceSwitch = (entityId: string, on: boolean) =>
+  json<{ entity_id: string; on: boolean }>(
+    `/api/devices/switch?entity_id=${encodeURIComponent(entityId)}&on=${on}`, { method: 'POST' })
+export const greeDiscover = () => json<GreeFound[]>('/api/gree/discover')
+export const greeAdd = (ip: string, mac: string, name: string) =>
+  json<{ entity_id: string; name: string }>(
+    `/api/gree/add?ip=${ip}&mac=${mac}&name=${encodeURIComponent(name)}`, { method: 'POST' })
+export const greeRemove = (mac: string) =>
+  json<{ removed: string }>(`/api/gree/${mac}`, { method: 'DELETE' })

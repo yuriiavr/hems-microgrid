@@ -30,6 +30,7 @@ from hems.analysis.energy import (
 from hems.analysis.profile import LoadProfile, build as build_profile
 from hems.control.loop import ControlDecision, decide
 from hems.control.shedding import Appliance, plan as plan_shedding, saved_w
+from hems.integrations.gree import GreeDevice, GreeError, bind as gree_bind, scan as gree_scan
 from hems.integrations.homeassistant import HomeAssistant, HomeAssistantError
 from hems.tariffs import cheap_hours, make_tariff
 from hems.analysis.outages import (
@@ -337,6 +338,104 @@ async def ha_switch(entity_id: str, on: bool):
     except HomeAssistantError as e:
         raise HTTPException(502, str(e)) from e
     return {"entity_id": entity_id, "on": on}
+
+
+GREE_PREFIX = "gree:"
+
+
+def _broadcast() -> str:
+    """Широкомовна адреса поточної мережі — за адресою вже доданих пристроїв."""
+    devices = app.state.settings.gree_devices
+    base = devices[0].ip if devices else "192.168.31.1"
+    return base.rsplit(".", 1)[0] + ".255"
+
+
+async def _gree_entities() -> list[dict]:
+    """Додані кондиціонери з живим станом — у тому ж вигляді, що й прилади HA."""
+    out = []
+    for d in app.state.settings.gree_devices:
+        entry = {"entity_id": d.entity_id, "name": d.name, "domain": "gree",
+                 "state": "unavailable", "detail": None}
+        try:
+            st = await asyncio.to_thread(d.client().status)
+            entry["state"] = "on" if st["on"] else "off"
+            entry["detail"] = st
+        except GreeError as e:
+            entry["error"] = str(e)
+        out.append(entry)
+    return out
+
+
+@app.get("/api/gree/discover")
+async def gree_discover():
+    """Кондиціонери в мережі. Нічого не додає — лише показує, що знайшлось.
+
+    У щільній забудові відповідають і сусідські: на пілоті їх було троє.
+    Тому додавання тільки вручну, за MAC.
+    """
+    try:
+        found = await asyncio.to_thread(gree_scan, _broadcast())
+    except OSError as e:
+        raise HTTPException(502, f"сканування не вдалось: {e}") from e
+    added = {d.mac for d in app.state.settings.gree_devices}
+    return [{"ip": f.ip, "mac": f.mac, "added": f.mac in added} for f in found]
+
+
+@app.post("/api/gree/add")
+async def gree_add(ip: str, mac: str, name: str = "Кондиціонер"):
+    """Додає кондиціонер: отримує персональний ключ і запамʼятовує його."""
+    st = app.state.settings
+    if any(d.mac == mac for d in st.gree_devices):
+        raise HTTPException(409, "цей кондиціонер уже доданий")
+    try:
+        key, enc_mode = await asyncio.to_thread(gree_bind, ip, mac)
+    except GreeError as e:
+        raise HTTPException(502, str(e)) from e
+    device = GreeDevice(mac=mac, name=name, ip=ip, key=key, enc_mode=enc_mode)
+    st.gree_devices = [*st.gree_devices, device]
+    st.save()
+    return {"entity_id": device.entity_id, "name": device.name, "enc_mode": enc_mode}
+
+
+@app.delete("/api/gree/{mac}")
+async def gree_remove(mac: str):
+    st = app.state.settings
+    st.gree_devices = [d for d in st.gree_devices if d.mac != mac]
+    st.appliances = [a for a in st.appliances if a.entity_id != f"{GREE_PREFIX}{mac}"]
+    st.save()
+    return {"removed": mac}
+
+
+@app.get("/api/devices")
+async def devices():
+    """Усі керовані прилади разом: з Home Assistant і додані кондиціонери."""
+    ha = await ha_status()
+    return {
+        "ha_connected": ha["connected"],
+        "entities": [*ha["entities"], *await _gree_entities()],
+    }
+
+
+@app.post("/api/devices/switch")
+async def device_switch(entity_id: str, on: bool):
+    """Вмикає чи вимикає прилад — байдуже, з HA він чи кондиціонер Gree."""
+    if entity_id.startswith(GREE_PREFIX):
+        mac = entity_id[len(GREE_PREFIX):]
+        device = next((d for d in app.state.settings.gree_devices if d.mac == mac), None)
+        if device is None:
+            raise HTTPException(404, "кондиціонер не доданий")
+        client = device.client()
+        try:
+            await asyncio.to_thread(client.set_power, on)
+        except GreeError:
+            # DHCP міг видати іншу адресу — шукаємо той самий MAC і пробуємо ще раз
+            if not await asyncio.to_thread(client.rediscover, _broadcast()):
+                raise HTTPException(502, "кондиціонер не відповідає") from None
+            await asyncio.to_thread(client.set_power, on)
+            device.ip = client.ip
+            app.state.settings.save()
+        return {"entity_id": entity_id, "on": on}
+    return await ha_switch(entity_id, on)
 
 
 def _ha() -> HomeAssistant | None:

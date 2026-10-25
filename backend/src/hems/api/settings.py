@@ -13,6 +13,7 @@ from typing import Literal
 from pydantic import BaseModel, Field
 
 from hems.control.shedding import Appliance
+from hems.integrations.gree import GreeDevice
 
 from hems.config import load_config
 
@@ -42,6 +43,9 @@ class UserSettings(BaseModel):
     # active — справді вимикати прилади під час відключень.
     shedding_mode: Literal["off", "shadow", "active"] = "shadow"
     appliances: list[Appliance] = []
+    # Кондиціонери Gree додаються явно: у щільній забудові сканування
+    # знаходить і сусідські, і керувати ними неприпустимо.
+    gree_devices: list[GreeDevice] = []
 
     @classmethod
     def load(cls, path: Path | None = None) -> UserSettings:

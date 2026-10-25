@@ -1,7 +1,8 @@
 import { useEffect, useState } from 'react'
 import {
-  getAppliances, getHaStatus, getShedding, haSwitch, putAppliances, putHaConfig,
-  type Appliance, type ApplianceRule, type HaStatus, type Shedding,
+  getAppliances, getDevices, getHaStatus, getShedding, deviceSwitch, greeAdd, greeDiscover,
+  greeRemove, putAppliances, putHaConfig,
+  type Appliance, type ApplianceRule, type Devices, type GreeFound, type HaStatus, type Shedding,
 } from '../api'
 
 const RULES: { id: ApplianceRule; label: string; note: string }[] = [
@@ -14,6 +15,8 @@ const RULES: { id: ApplianceRule; label: string; note: string }[] = [
     адреса, токен, перевірка — і далі прилади просто в списку. */
 export function HomeAssistant() {
   const [status, setStatus] = useState<HaStatus | null>(null)
+  const [devices, setDevices] = useState<Devices | null>(null)
+  const [found, setFound] = useState<GreeFound[] | null>(null)
   const [items, setItems] = useState<Appliance[]>([])
   const [shedding, setShedding] = useState<Shedding | null>(null)
   const [url, setUrl] = useState('http://localhost:8123')
@@ -24,11 +27,13 @@ export function HomeAssistant() {
 
   const refresh = () => {
     getHaStatus().then(setStatus).catch(() => {})
+    getDevices().then(setDevices).catch(() => {})
     getAppliances().then(setItems).catch(() => {})
     getShedding().then(setShedding).catch(() => {})
   }
   useEffect(refresh, [])
   if (!status) return <div className="card">Завантаження…</div>
+  const entities = devices?.entities ?? status.entities
 
   const connect = async () => {
     setBusy(true); setError(null)
@@ -41,7 +46,7 @@ export function HomeAssistant() {
 
   const toggle = async (entityId: string, on: boolean) => {
     setBusy(true)
-    try { await haSwitch(entityId, on); refresh() }
+    try { await deviceSwitch(entityId, on); refresh() }
     catch { setError('не вдалось перемкнути прилад') } finally { setBusy(false) }
   }
 
@@ -95,7 +100,7 @@ export function HomeAssistant() {
         <>
           {error && <p className="hint" style={{ color: 'var(--crit)' }}>{error}</p>}
 
-          {!status.entities.length ? (
+          {!entities.length ? (
             <p className="hint">
               Керованих приладів не знайдено. Службові перемикачі самих пристроїв
               (LED, автооновлення) система свідомо не показує.
@@ -106,7 +111,7 @@ export function HomeAssistant() {
                 Перемикач вмикає прилад просто зараз. Правило нижче каже, що робити
                 з ним під час відключення.
               </p>
-              {status.entities.map((e) => (
+              {entities.map((e) => (
                 <div key={e.entity_id} style={{
                   padding: '12px 14px', borderRadius: 14, background: 'var(--row)',
                   display: 'flex', flexDirection: 'column', gap: 9,
@@ -117,6 +122,13 @@ export function HomeAssistant() {
                       <span className="mono" style={{ color: 'var(--ink-4)', fontSize: 11, marginLeft: 8 }}>
                         {e.entity_id}
                       </span>
+                      {e.detail && (
+                        <div className="hint" style={{ marginTop: 2 }}>
+                          {e.detail.mode} · задана {e.detail.target_c} °C
+                          {e.detail.room_c !== null && <> · у кімнаті {e.detail.room_c} °C</>}
+                        </div>
+                      )}
+                      {e.error && <div className="hint" style={{ color: 'var(--crit)' }}>{e.error}</div>}
                     </div>
                     <button onClick={() => toggle(e.entity_id, e.state !== 'on')} disabled={busy}
                             aria-pressed={e.state === 'on'}
@@ -150,6 +162,52 @@ export function HomeAssistant() {
               </button>
             </>
           )}
+
+          <div style={{
+            padding: '12px 14px', borderRadius: 14, background: 'var(--row)',
+            display: 'flex', flexDirection: 'column', gap: 10,
+          }}>
+            <div className="row-split">
+              <b style={{ fontSize: 14 }}>Кондиціонери Gree / Cooper&amp;Hunter</b>
+              <button onClick={async () => { setBusy(true); try { setFound(await greeDiscover()) } finally { setBusy(false) } }}
+                      disabled={busy}
+                      style={{
+                        border: '1px solid var(--line)', background: 'transparent', color: 'var(--ink)',
+                        borderRadius: 10, padding: '7px 12px', fontSize: 13, cursor: 'pointer',
+                      }}>
+                {busy ? 'Шукаю…' : 'Знайти в мережі'}
+              </button>
+            </div>
+            <p className="hint">
+              Кондиціонери додаються лише вручну: у щільній забудові сканування знаходить
+              і сусідські, а вимкнути чужий під час відключення неприпустимо. Звіряйте MAC.
+            </p>
+            {found?.map((f) => (
+              <div key={f.mac} className="row-split" style={{ fontSize: 13 }}>
+                <span className="mono" style={{ color: 'var(--ink-2)' }}>
+                  {f.ip} · {f.mac}
+                </span>
+                {f.added ? (
+                  <button onClick={async () => { await greeRemove(f.mac); setFound(await greeDiscover()); refresh() }}
+                          style={{
+                            border: '1px solid var(--line)', background: 'transparent', color: 'var(--ink-3)',
+                            borderRadius: 9, padding: '5px 10px', fontSize: 12, cursor: 'pointer',
+                          }}>
+                    Прибрати
+                  </button>
+                ) : (
+                  <button className="btn-green" style={{ padding: '5px 12px', fontSize: 12 }}
+                          onClick={async () => {
+                            await greeAdd(f.ip, f.mac, 'Кондиціонер')
+                            setFound(await greeDiscover()); refresh()
+                          }}>
+                    Додати
+                  </button>
+                )}
+              </div>
+            ))}
+            {found?.length === 0 && <p className="hint">У мережі нічого не знайдено.</p>}
+          </div>
 
           {shedding && (
             <div className="tile">
