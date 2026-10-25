@@ -1,8 +1,7 @@
 import { useEffect, useState } from 'react'
 import {
-  getAppliances, getDevices, getHaStatus, getShedding, deviceSwitch, greeAdd, greeDiscover,
-  greeRemove, putAppliances, putHaConfig,
-  type Appliance, type ApplianceRule, type Devices, type GreeFound, type HaStatus, type Shedding,
+  getAppliances, getDevices, getHaStatus, getShedding, deviceSwitch, putAppliances, putHaConfig,
+  type Appliance, type ApplianceRule, type Devices, type HaStatus, type Shedding,
 } from '../api'
 
 const RULES: { id: ApplianceRule; label: string; note: string }[] = [
@@ -16,7 +15,6 @@ const RULES: { id: ApplianceRule; label: string; note: string }[] = [
 export function HomeAssistant() {
   const [status, setStatus] = useState<HaStatus | null>(null)
   const [devices, setDevices] = useState<Devices | null>(null)
-  const [found, setFound] = useState<GreeFound[] | null>(null)
   const [items, setItems] = useState<Appliance[]>([])
   const [shedding, setShedding] = useState<Shedding | null>(null)
   const [url, setUrl] = useState('http://localhost:8123')
@@ -162,52 +160,6 @@ export function HomeAssistant() {
               </button>
             </>
           )}
-
-          <div style={{
-            padding: '12px 14px', borderRadius: 14, background: 'var(--row)',
-            display: 'flex', flexDirection: 'column', gap: 10,
-          }}>
-            <div className="row-split">
-              <b style={{ fontSize: 14 }}>Кондиціонери Gree / Cooper&amp;Hunter</b>
-              <button onClick={async () => { setBusy(true); try { setFound(await greeDiscover()) } finally { setBusy(false) } }}
-                      disabled={busy}
-                      style={{
-                        border: '1px solid var(--line)', background: 'transparent', color: 'var(--ink)',
-                        borderRadius: 10, padding: '7px 12px', fontSize: 13, cursor: 'pointer',
-                      }}>
-                {busy ? 'Шукаю…' : 'Знайти в мережі'}
-              </button>
-            </div>
-            <p className="hint">
-              Кондиціонери додаються лише вручну: у щільній забудові сканування знаходить
-              і сусідські, а вимкнути чужий під час відключення неприпустимо. Звіряйте MAC.
-            </p>
-            {found?.map((f) => (
-              <div key={f.mac} className="row-split" style={{ fontSize: 13 }}>
-                <span className="mono" style={{ color: 'var(--ink-2)' }}>
-                  {f.ip} · {f.mac}
-                </span>
-                {f.added ? (
-                  <button onClick={async () => { await greeRemove(f.mac); setFound(await greeDiscover()); refresh() }}
-                          style={{
-                            border: '1px solid var(--line)', background: 'transparent', color: 'var(--ink-3)',
-                            borderRadius: 9, padding: '5px 10px', fontSize: 12, cursor: 'pointer',
-                          }}>
-                    Прибрати
-                  </button>
-                ) : (
-                  <button className="btn-green" style={{ padding: '5px 12px', fontSize: 12 }}
-                          onClick={async () => {
-                            await greeAdd(f.ip, f.mac, 'Кондиціонер')
-                            setFound(await greeDiscover()); refresh()
-                          }}>
-                    Додати
-                  </button>
-                )}
-              </div>
-            ))}
-            {found?.length === 0 && <p className="hint">У мережі нічого не знайдено.</p>}
-          </div>
 
           {shedding && (
             <div className="tile">

@@ -18,6 +18,10 @@ import websockets
 TIMEOUT_S = 10
 # Домени, які взагалі можна вимикати. Решту (сенсори, камери) не чіпаємо.
 CONTROLLABLE = ("switch", "light", "fan", "climate", "water_heater", "humidifier")
+# Домени, що представляють сам прилад. Якщо пристрій має таку сутність, його
+# перемикачі — це функції приладу (підсвітка, тихий режим), а не окремі
+# навантаження: у кондиціонера Gree таких наїжджає пʼять.
+PRIMARY = ("climate", "water_heater", "humidifier")
 
 
 class HomeAssistantError(RuntimeError):
@@ -30,10 +34,23 @@ class Entity:
     name: str
     state: str
     domain: str
+    device_id: str | None = None
 
     @property
     def is_on(self) -> bool:
         return self.state == "on"
+
+
+def primary_only(entities: list[Entity]) -> list[Entity]:
+    """Один прилад — один рядок.
+
+    Кондиціонер приходить із HA як кліматична сутність плюс перемикачі його
+    функцій. Вимикати «тихий режим» заради економії безглуздо, тому для
+    пристрою з головною сутністю лишаємо тільки її.
+    """
+    has_primary = {e.device_id for e in entities if e.device_id and e.domain in PRIMARY}
+    return [e for e in entities
+            if not (e.device_id in has_primary and e.domain not in PRIMARY)]
 
 
 class HomeAssistant:
@@ -64,15 +81,15 @@ class HomeAssistant:
         data = self._call("GET", "/api/")
         return (data or {}).get("message", "ok")
 
-    def _registry_categories(self) -> dict[str, str | None]:
-        """entity_category з реєстру сутностей — через REST його не віддають.
+    def _registry(self) -> dict[str, tuple[str | None, str | None]]:
+        """entity_category і device_id з реєстру — через REST їх не віддають.
 
-        Саме за ним відрізняються справжні прилади від службових перемикачів
-        на кшталт «LED» чи «Auto-update enabled», які вимикати безглуздо.
+        Категорія відсіює службові перемикачі («LED», «Auto-update»), а
+        device_id дозволяє згрупувати сутності одного приладу.
         """
         url = self.base_url.replace("http://", "ws://").replace("https://", "wss://") + "/api/websocket"
 
-        async def fetch() -> dict[str, str | None]:
+        async def fetch() -> dict[str, tuple[str | None, str | None]]:
             async with websockets.connect(url, open_timeout=self.timeout_s) as ws:
                 await ws.recv()  # auth_required
                 await ws.send(json.dumps({"type": "auth", "access_token": self._token}))
@@ -84,7 +101,8 @@ class HomeAssistant:
                     if msg.get("id") == 1:
                         if not msg.get("success", False):
                             raise HomeAssistantError("реєстр сутностей недоступний")
-                        return {e["entity_id"]: e.get("entity_category") for e in msg["result"]}
+                        return {e["entity_id"]: (e.get("entity_category"), e.get("device_id"))
+                                for e in msg["result"]}
 
         try:
             return asyncio.run(asyncio.wait_for(fetch(), timeout=self.timeout_s * 2))
@@ -94,23 +112,25 @@ class HomeAssistant:
             return {}  # без реєстру просто не фільтруємо — краще показати зайве, ніж нічого
 
     def entities(self, controllable_only: bool = True, skip_service: bool = True) -> list[Entity]:
-        categories = self._registry_categories() if skip_service else {}
-        out = []
+        registry = self._registry() if skip_service else {}
+        found: list[Entity] = []
         for item in self._call("GET", "/api/states") or []:
             entity_id = item.get("entity_id", "")
             domain = entity_id.split(".", 1)[0]
             if controllable_only and domain not in CONTROLLABLE:
                 continue
-            # config/diagnostic — службові перемикачі самого пристрою, не навантаження
-            if skip_service and categories.get(entity_id):
+            category, device_id = registry.get(entity_id, (None, None))
+            # config/diagnostic — службові сутності пристрою, не навантаження
+            if skip_service and category:
                 continue
-            out.append(Entity(
+            found.append(Entity(
                 entity_id=entity_id,
                 name=(item.get("attributes") or {}).get("friendly_name") or entity_id,
                 state=item.get("state", "unknown"),
                 domain=domain,
+                device_id=device_id,
             ))
-        return sorted(out, key=lambda e: e.name)
+        return sorted(primary_only(found), key=lambda e: e.name)
 
     def turn(self, entity_id: str, on: bool) -> None:
         domain = entity_id.split(".", 1)[0]

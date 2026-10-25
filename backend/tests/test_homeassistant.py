@@ -25,3 +25,31 @@ def test_only_switchable_domains_are_controllable():
     """Сенсори й камери вимикати не можна — їх немає в переліку."""
     assert "switch" in CONTROLLABLE and "light" in CONTROLLABLE
     assert "sensor" not in CONTROLLABLE and "camera" not in CONTROLLABLE
+
+
+def test_device_with_climate_hides_its_feature_switches():
+    """Кондиціонер приходить як climate плюс пʼять перемикачів його функцій —
+    у списку приладів має лишитись один рядок."""
+    from hems.integrations.homeassistant import primary_only
+    ac = "4c43fed"
+    items = [
+        Entity("climate.ac", "Кондиціонер", "off", "climate", ac),
+        Entity("switch.ac_panel_light", "Panel light", "off", "switch", ac),
+        Entity("switch.ac_quiet_mode", "Quiet mode", "off", "switch", ac),
+        Entity("switch.plug", "Розетка", "on", "switch", "other"),
+    ]
+    kept = [e.entity_id for e in primary_only(items)]
+    assert kept == ["climate.ac", "switch.plug"]
+
+
+def test_plain_switch_device_is_kept():
+    from hems.integrations.homeassistant import primary_only
+    items = [Entity("switch.boiler", "Бойлер", "on", "switch", "dev1")]
+    assert primary_only(items) == items
+
+
+def test_entities_without_device_are_not_dropped():
+    from hems.integrations.homeassistant import primary_only
+    items = [Entity("switch.x", "X", "on", "switch", None),
+             Entity("climate.y", "Y", "off", "climate", None)]
+    assert len(primary_only(items)) == 2
