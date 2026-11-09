@@ -15,6 +15,7 @@ backend/data/*.sqlite
 backend/data/*.log
 backend/data/settings.json
 backend/data/schedules.json
+backend/data/weather.json
 
 # Вивантаження з Claude Design: сам дизайн уже реалізований у frontend/,
 # тримати бінарний архів в історії немає сенсу.
