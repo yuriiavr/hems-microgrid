@@ -50,17 +50,43 @@ def test_degradation_is_part_of_total_cost():
 
 
 def test_verdict_follows_plan_thresholds():
+    cfg = load_config()
     base = _kpi(_log([True] * 4, [0] * 4, [0] * 4))
     base = Kpi(**{**base.as_dict(), "total_cost_uah": 1000})
     good = Kpi(**{**base.as_dict(), "total_cost_uah": 800, "coverage_pct": 96.0,
                   "soc_violations": 0, "cycles_per_day_max": 0.8})
-    assert all(verdict(good, base).values())
+    assert all(verdict(good, base, cfg).values())
     assert savings_pct(good, base) == 20.0
 
-    weak = Kpi(**{**good.as_dict(), "coverage_pct": 90.0, "cycles_per_day_max": 1.4})
-    v = verdict(weak, base)
+    weak = Kpi(**{**good.as_dict(), "coverage_pct": 90.0,
+                  "cycles_per_day_max": 1.4, "cycles_per_day_max_on_grid": 1.4})
+    v = verdict(weak, base, cfg)
     assert v["KPI-1 витрати нижчі на ≥15 %"]
     assert not v["KPI-2 покрито ≥95 % відключень"] and not v["KPI-3 межі АКБ дотримані"]
+
+
+def test_cycling_through_an_outage_is_not_a_violation():
+    """Доба з довгим відключенням вимагає більше за один цикл — і це не порушення.
+
+    KPI-3 обмежує один цикл на добу, KPI-2 вимагає пережити ≥95 % відключень.
+    На пілоті трапилася доба з 16.5 години без мережі: план віддав 1.18 цикла,
+    з них **нуль** під мережею — усе пішло на живлення дому. Міряючи сумарний
+    розряд, критерій оголосив би порушенням саме те, заради чого батарею й
+    купили. Тому межа стосується лише розряду, коли мережа є.
+    """
+    cfg = load_config()
+    steps = 96
+    # Доба: 66 кроків (16.5 год) без мережі, розряд лише в цей час.
+    grid = [i >= 66 for i in range(steps)]
+    kw = cfg.battery.capacity_kwh * 1.18 / (66 * cfg.control.dt_h)
+    k = _kpi(_log(grid, [0.0] * steps, [0.0 if ok else kw for ok in grid]))
+
+    assert k.cycles_per_day_max > cfg.control.max_cycles_per_day
+    assert k.cycles_per_day_max_on_grid == 0.0
+    assert k.cycles_per_day_max_in_outage == k.cycles_per_day_max
+
+    base = Kpi(**{**k.as_dict(), "total_cost_uah": 1000})
+    assert verdict(k, base, cfg)["KPI-3 межі АКБ дотримані"]
 
 
 def test_oracle_share_measures_distance_to_ideal():

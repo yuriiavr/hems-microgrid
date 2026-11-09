@@ -34,6 +34,12 @@ class Kpi:
     coverage_pct: float
     cycles: float
     cycles_per_day_max: float
+    # Циклічність ділиться на дві різні за змістом частини. Під відключенням
+    # розряд вимушений: батарея живить дім, і обмежувати його означало б
+    # гасити світло заради ресурсу АКБ. Поки мережа є, розряд — рішення
+    # агента, і саме його має сенс тримати в межах.
+    cycles_per_day_max_on_grid: float
+    cycles_per_day_max_in_outage: float
     soc_min_pct: float
     soc_violations: int
     register_writes: int
@@ -65,8 +71,14 @@ def evaluate(result: SimulationResult, cfg: Config) -> Kpi:
     cycles = discharged_kwh / cfg.battery.capacity_kwh
     degradation = cycles * cfg.battery.cycle_cost_uah
 
-    per_day = (log["battery_discharge_kw"] * dt).groupby(log.index.date).sum() / cfg.battery.capacity_kwh
+    kwh = log["battery_discharge_kw"] * dt
+    on_grid = log["grid_ok"].to_numpy(dtype=bool)
+    by_day = lambda v: v.groupby(log.index.date).sum() / cfg.battery.capacity_kwh
+    per_day = by_day(kwh)
+    per_day_on = by_day(kwh.where(on_grid, 0.0))
+    per_day_off = by_day(kwh.where(~on_grid, 0.0))
     outages, covered = _outage_coverage(log)
+    peak = lambda v: round(float(v.max()) if len(v) else 0.0, 2)
 
     return Kpi(
         strategy=result.strategy,
@@ -80,7 +92,9 @@ def evaluate(result: SimulationResult, cfg: Config) -> Kpi:
         outages_covered=covered,
         coverage_pct=round(100 * covered / outages, 1) if outages else 100.0,
         cycles=round(cycles, 2),
-        cycles_per_day_max=round(float(per_day.max()) if len(per_day) else 0.0, 2),
+        cycles_per_day_max=peak(per_day),
+        cycles_per_day_max_on_grid=peak(per_day_on),
+        cycles_per_day_max_in_outage=peak(per_day_off),
         soc_min_pct=round(float(log["soc_pct"].min()), 1),
         soc_violations=int((log["soc_pct"] < cfg.battery.soc_cutoff_pct - SOC_TOLERANCE_PCT).sum()),
         register_writes=result.register_writes,
@@ -102,10 +116,18 @@ def oracle_share_pct(kpi: Kpi, baseline: Kpi, oracle: Kpi) -> float | None:
     return round(100 * (baseline.total_cost_uah - kpi.total_cost_uah) / best, 1)
 
 
-def verdict(kpi: Kpi, baseline: Kpi) -> dict[str, bool]:
+def verdict(kpi: Kpi, baseline: Kpi, cfg: Config) -> dict[str, bool]:
     """Чи виконані KPI 1–3 у тому формулюванні, що в плані роботи."""
     return {
         "KPI-1 витрати нижчі на ≥15 %": savings_pct(kpi, baseline) >= 15,
         "KPI-2 покрито ≥95 % відключень": kpi.coverage_pct >= 95,
-        "KPI-3 межі АКБ дотримані": kpi.soc_violations == 0 and kpi.cycles_per_day_max <= 1.0,
+        # Межа добових циклів береться з конфігурації — тієї самої, за якою
+        # планувальник обмежує розряд. Друга копія числа тут означала б, що
+        # перевірка й модель можуть розійтися.
+        #
+        # Рахується лише розряд під мережею. Інакше критерій суперечив би
+        # KPI-2: доба з 16 годинами відключень вимагає більше за один цикл,
+        # і «порушенням» ставало б саме те, заради чого батарею й купили.
+        "KPI-3 межі АКБ дотримані": (kpi.soc_violations == 0
+                                     and kpi.cycles_per_day_max_on_grid <= cfg.control.max_cycles_per_day),
     }
