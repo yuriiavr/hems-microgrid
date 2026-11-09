@@ -1,16 +1,36 @@
 import type { Sample } from '../api'
+import { Diagnostics } from '../components/Diagnostics'
+import { GridQuality } from '../components/GridQuality'
+import { InverterClock } from '../components/InverterClock'
 import { num } from '../format'
 
-/** Відхилення комірок від середнього: саме так видно ту, що починає відставати,
-    а не зі стовпчиків від нуля, де всі п'ятнадцять виглядають однаково. */
+/** Здоров'я обладнання: якість мережі, діагностика, годинник, комірки АКБ.
+ *
+ * Комірки показані відхиленням від середнього, а не стовпчиками від нуля: саме
+ * так видно ту, що починає відставати — на шкалі від нуля всі п'ятнадцять
+ * виглядають однаково.
+ */
 export function Health({ sample }: { sample: Sample }) {
   const cells = sample.cells ?? []
+  const common = (
+    <>
+      <GridQuality />
+      <div className="cols">
+        <div style={{ flex: '2 1 560px', minWidth: 0 }}><Diagnostics /></div>
+        <div style={{ flex: '1 1 320px', minWidth: 0 }}><InverterClock /></div>
+      </div>
+    </>
+  )
+
   if (!cells.length) {
     return (
-      <section className="card">
-        <h2>Комірки АКБ</h2>
-        <p className="hint" style={{ marginTop: 10 }}>Дані зʼявляться, коли інвертор матиме звʼязок із BMS.</p>
-      </section>
+      <>
+        {common}
+        <section className="card">
+          <h2>Комірки АКБ</h2>
+          <p className="hint" style={{ marginTop: 10 }}>Дані зʼявляться, коли інвертор матиме звʼязок із BMS.</p>
+        </section>
+      </>
     )
   }
 
@@ -24,6 +44,8 @@ export function Health({ sample }: { sample: Sample }) {
 
   return (
     <>
+      {common}
+
       <div className="kpis">
         <HKpi label="Розбаланс" value={String(spread)} unit="мВ" dot={spread < 30 ? 'var(--good)' : 'var(--pv)'} />
         <HKpi label="Мін / макс" value={`${minIdx + 1} / ${maxIdx + 1}`} dot="var(--load)" />

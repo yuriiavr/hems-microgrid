@@ -15,6 +15,18 @@ const TARIFFS: [S['tariff_kind'], string][] = [
 ]
 const REFRESH = [15, 30, 60, 120]
 const POLL = [2, 5, 10, 30]
+const AZIMUTH: [number, string][] = [[90, 'Схід'], [135, 'Пд-схід'], [180, 'Південь'], [225, 'Пд-захід'], [270, 'Захід']]
+const TILT = [15, 30, 45, 60, 90]
+const FLEX: { id: S['flex_mode']; title: string; note: string }[] = [
+  { id: 'off', title: 'Вимкнено', note: 'Гнучкі прилади не плануються й не перемикаються.' },
+  { id: 'shadow', title: 'Лише план', note: 'Видно, коли система ввімкнула б прилад, але сама вона його не чіпає.' },
+  { id: 'active', title: 'Перемикати', note: 'Система справді вмикає й вимикає прилади через Home Assistant за планом.' },
+]
+const GUARD: { id: S['voltage_guard']; title: string; note: string }[] = [
+  { id: 'off', title: 'Вимкнено', note: 'Напругу не стежимо. Дім отримує те, що дає мережа.' },
+  { id: 'shadow', title: 'Лише журнал', note: 'Видно, коли захист спрацював би, але живлення не перемикається.' },
+  { id: 'active', title: 'Перемикати живлення', note: 'За поганої напруги дім переходить на АКБ, а заряд з мережі зупиняється.' },
+]
 
 export function Settings({ cutoff, recommended, onSaved }: {
   cutoff: number; recommended: number | null; onSaved: (s: S) => void
@@ -86,7 +98,15 @@ export function Settings({ cutoff, recommended, onSaved }: {
           <p className="hint">
             Нижче цього рівня планувальник не розряджає АКБ, щоб лишався запас на відключення.
             Доступна для відключення частина — різниця між резервом і відсічкою {cutoff} %.
+            {' '}Нижчий резерв дає більше економії на нічному тарифі, вищий — більше часу
+            зі світлом під час відключення. Це ваш вибір, і система нічого за вас не вирішує.
           </p>
+          {form.mode === 'reserve_only' && (
+            <p className="hint" style={{ color: 'var(--ink-3)' }}>
+              Зараз обрано режим «Тільки резерв»: батарея тримається зарядженою, і планувальник
+              не розряджає її заради тарифу взагалі. Резерв починає діяти в режимі «Оптимізація».
+            </p>
+          )}
         </section>
 
         <section className="card" style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
@@ -144,6 +164,121 @@ export function Settings({ cutoff, recommended, onSaved }: {
           </p>
         </section>
 
+        <section className="card" style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
+          <h2 style={{ marginBottom: 4 }}>Захист по напрузі</h2>
+          <div className="seg" style={{ display: 'grid', gridTemplateColumns: 'repeat(3,minmax(0,1fr))' }}>
+            {GUARD.map((g) => (
+              <button key={g.id} aria-pressed={form.voltage_guard === g.id}
+                      onClick={() => set('voltage_guard', g.id)}
+                      style={{ padding: '9px 6px', fontSize: 13 }}>{g.title}</button>
+            ))}
+          </div>
+          <p className="hint">{GUARD.find((g) => g.id === form.voltage_guard)?.note}</p>
+
+          <div className="setting-row">
+            Переходити на АКБ нижче
+            <Volts value={form.voltage_trip_low_v} onChange={(v) => set('voltage_trip_low_v', v)} />
+          </div>
+          <div className="setting-row">
+            Повертати мережу від
+            <Volts value={form.voltage_release_low_v} onChange={(v) => set('voltage_release_low_v', v)} />
+          </div>
+          <div className="setting-row">
+            Переходити на АКБ вище
+            <Volts value={form.voltage_trip_high_v} onChange={(v) => set('voltage_trip_high_v', v)} />
+          </div>
+          <div className="setting-row">
+            Витримка на повернення, хв
+            <div className="seg" style={{ background: 'var(--well)' }}>
+              {[1, 3, 5, 10].map((m) => (
+                <button key={m} aria-pressed={form.voltage_release_s === m * 60}
+                        onClick={() => set('voltage_release_s', m * 60)}
+                        className="mono" style={{ minWidth: 40, padding: '7px 9px', fontSize: 13 }}>{m}</button>
+              ))}
+            </div>
+          </div>
+          <div className="setting-row">
+            Не захищати, якщо заряд нижче
+            <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+              <input type="range" min={0} max={60} step={5} value={form.voltage_min_soc_pct}
+                     onChange={(e) => set('voltage_min_soc_pct', +e.target.value)}
+                     style={{ width: 110, margin: 0 }} />
+              <span className="mono" style={{ fontSize: 14, minWidth: 34, textAlign: 'right' }}>{form.voltage_min_soc_pct}%</span>
+            </div>
+          </div>
+          <p className="hint">
+            Постачальник мусить тримати 207–253 В. Поріг переходу лишають нижчим
+            за 207 В, бо на самій межі захист перемикав би дім щогодини. Між
+            порогом переходу й порогом повернення потрібен запас: у просіданні
+            напруга «дрижить». Нижче заданого заряду захист не вмикається —
+            погана напруга краща за темряву.
+          </p>
+        </section>
+
+        <section className="card" style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
+          <h2 style={{ marginBottom: 4 }}>Сонячні панелі</h2>
+          <div className="seg" style={{ display: 'grid', gridTemplateColumns: '1fr 1fr' }}>
+            {[[false, 'Немає'], [true, 'Підключені']].map(([on, label]) => (
+              <button key={String(on)} aria-pressed={form.pv_installed === on}
+                      onClick={() => set('pv_installed', on as boolean)}
+                      style={{ padding: '9px 6px', fontSize: 13 }}>{label as string}</button>
+            ))}
+          </div>
+          <p className="hint">
+            {form.pv_installed
+              ? 'Планувальник враховує прогноз генерації: заряд із мережі зменшується на те, що дасть сонце.'
+              : 'Планувальник рахує генерацію нульовою. Параметри нижче все одно працюють — за ними на сторінці «Сонце» видно, скільки давала б така станція.'}
+          </p>
+          <div className="setting-row">
+            Потужність масиву
+            <Amount value={form.pv_peak_kw} unit="кВт" width={46} onChange={(v) => set('pv_peak_kw', v)} />
+          </div>
+          <div className="setting-row">
+            Межа по входу MPPT
+            <Amount value={form.pv_mppt_max_kw} unit="кВт" width={46} onChange={(v) => set('pv_mppt_max_kw', v)} />
+          </div>
+          <div className="setting-row">
+            Нахил від горизонту
+            <div className="seg" style={{ background: 'var(--well)' }}>
+              {TILT.map((t) => (
+                <button key={t} aria-pressed={form.pv_tilt_deg === t} onClick={() => set('pv_tilt_deg', t)}
+                        className="mono" style={{ minWidth: 40, padding: '7px 8px', fontSize: 13 }}>{t}°</button>
+              ))}
+            </div>
+          </div>
+          <div className="setting-row">
+            Куди дивляться
+            <Dropdown label="" value={AZIMUTH.find(([a]) => a === form.pv_azimuth_deg)?.[1] ?? `${form.pv_azimuth_deg}°`}
+                      width={130} options={AZIMUTH.map(([a, label]) => ({ id: String(a), label }))}
+                      onPick={(id) => set('pv_azimuth_deg', Number(id))} />
+          </div>
+          <div className="setting-row">
+            Втрати масиву
+            <Amount value={Math.round(form.pv_system_losses * 100)} unit="%" width={34}
+                    onChange={(v) => set('pv_system_losses', Math.min(50, Math.max(0, v)) / 100)} />
+          </div>
+          <p className="hint">
+            Втрати — це забруднення, кабелі й розбіжність модулів; 14 % — звична оцінка для
+            даху без затінення. Прогноз погоди береться з Open-Meteo, реєструвати нічого не треба.
+          </p>
+        </section>
+
+        <section className="card" style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
+          <h2 style={{ marginBottom: 4 }}>Гнучкі прилади</h2>
+          <div className="seg" style={{ display: 'grid', gridTemplateColumns: 'repeat(3,minmax(0,1fr))' }}>
+            {FLEX.map((f) => (
+              <button key={f.id} aria-pressed={form.flex_mode === f.id} onClick={() => set('flex_mode', f.id)}
+                      style={{ padding: '9px 6px', fontSize: 13 }}>{f.title}</button>
+            ))}
+          </div>
+          <p className="hint">{FLEX.find((f) => f.id === form.flex_mode)?.note}</p>
+          <p className="hint">
+            Самі прилади — зарядка авто, бойлер, насос — задаються на сторінці «Сонце»: там же
+            видно, в які вікна план їх увімкне. З батареї вони не живляться ніколи, а під час
+            відключення не вмикаються взагалі.
+          </p>
+        </section>
+
         <section className="card" style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
           <h2 style={{ marginBottom: 6 }}>Інвертор</h2>
           <div className="setting-row">
@@ -173,5 +308,37 @@ export function Settings({ cutoff, recommended, onSaved }: {
         }}>{saved ? 'Збережено' : 'Зберегти'}</button>
       </div>
     </>
+  )
+}
+
+
+function Amount({ value, unit, width, onChange }: {
+  value: number; unit: string; width: number; onChange: (v: number) => void
+}) {
+  return (
+    <div style={{
+      display: 'flex', alignItems: 'center', gap: 8, padding: '0 12px', height: 36,
+      borderRadius: 10, background: 'var(--well)', border: '1px solid rgba(255,255,255,0.08)',
+    }}>
+      <input inputMode="decimal" value={value} className="mono"
+             onChange={(e) => onChange(Number(e.target.value) || 0)}
+             style={{ width, background: 'transparent', border: 0, color: 'var(--ink)', textAlign: 'right', fontSize: 14, outline: 'none' }} />
+      <span style={{ color: 'var(--ink-3)', fontSize: 13 }}>{unit}</span>
+    </div>
+  )
+}
+
+
+function Volts({ value, onChange }: { value: number; onChange: (v: number) => void }) {
+  return (
+    <div style={{
+      display: 'flex', alignItems: 'center', gap: 8, padding: '0 12px', height: 36,
+      borderRadius: 10, background: 'var(--well)', border: '1px solid rgba(255,255,255,0.08)',
+    }}>
+      <input inputMode="numeric" value={value} className="mono"
+             onChange={(e) => onChange(Number(e.target.value) || 0)}
+             style={{ width: 40, background: 'transparent', border: 0, color: 'var(--ink)', textAlign: 'right', fontSize: 14, outline: 'none' }} />
+      <span style={{ color: 'var(--ink-3)', fontSize: 13 }}>В</span>
+    </div>
   )
 }

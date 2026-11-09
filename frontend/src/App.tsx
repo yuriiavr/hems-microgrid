@@ -8,6 +8,8 @@ import { NAV } from './icons'
 import { Ring } from './components/Ring'
 import { Overview, type Segment } from './pages/Overview'
 import { Outages } from './pages/Outages'
+import { Plan } from './pages/Plan'
+import { Solar } from './pages/Solar'
 import { Stats } from './pages/Stats'
 import { Health } from './pages/Health'
 import { Settings } from './pages/Settings'
@@ -17,9 +19,19 @@ import { OutageBanner } from './components/OutageBanner'
 type Page = keyof typeof NAV
 const PAGES = Object.keys(NAV) as Page[]
 
+/** Сторінка з адреси: `#health` відкриває здоров'я обладнання.
+ *
+ * Потрібно не для краси. Перезавантаження інакше щоразу кидає власника на
+ * огляд, а на діагностику чи налаштування можна дати посилання.
+ */
+const pageFromHash = (): Page => {
+  const key = location.hash.replace('#', '') as Page
+  return PAGES.includes(key) ? key : 'overview'
+}
+
 export default function App() {
   const phone = useIsPhone()
-  const [page, setPage] = useState<Page>('overview')
+  const [page, setPage] = useState<Page>(pageFromHash)
   const [segment, setSegment] = useState<Segment>('flow')
   const [sample, setSample] = useState<Sample | null>(null)
   const [autonomy, setAutonomy] = useState<Autonomy | null>(null)
@@ -29,6 +41,17 @@ export default function App() {
   const [schedule, setSchedule] = useState<Schedule | null>(null)
   const [outages, setOutages] = useState<OutageHistory | null>(null)
   const [settings, setSettings] = useState<S | null>(null)
+
+  useEffect(() => {
+    const onHash = () => setPage(pageFromHash())
+    addEventListener('hashchange', onHash)
+    return () => removeEventListener('hashchange', onHash)
+  }, [])
+
+  const go = useCallback((key: Page) => {
+    location.hash = key
+    setPage(key)
+  }, [])
 
   // Телеметрія приходить живим каналом, решта — опитуванням: вона змінюється рідко.
   useEffect(() => {
@@ -82,12 +105,18 @@ export default function App() {
                   reserve={reserve} cutoff={cutoff} segment={phone ? segment : undefined} />
       )}
       {page === 'outages' && <Outages schedule={schedule} group={settings?.outage_group ?? ''} />}
+      {page === 'plan' && <Plan />}
+      {page === 'solar' && <Solar />}
       {page === 'stats' && <Stats data={outages} reserve={reserve} onApply={applyReserve} />}
       {page === 'health' && sample && <Health sample={sample} />}
       {page === 'settings' && (
         <Settings cutoff={cutoff} recommended={outages?.recommendation.reserve_pct ?? null} onSaved={setSettings} />
       )}
-      {!sample && page !== 'settings' && <div className="card">Чекаю перше зчитування з інвертора…</div>}
+      {/* Чекати зчитування мусять лише ті сторінки, яким телеметрія потрібна:
+          решта мають власні порожні стани й показують те, що в них уже є. */}
+      {!sample && (page === 'overview' || page === 'health') && (
+        <div className="card">Чекаю перше зчитування з інвертора…</div>
+      )}
     </>
   )
 
@@ -133,7 +162,7 @@ export default function App() {
 
         <nav className="phone-tabs">
           {PAGES.map((key) => (
-            <button key={key} onClick={() => setPage(key)} aria-pressed={page === key}>
+            <button key={key} onClick={() => go(key)} aria-pressed={page === key}>
               <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor"
                    strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
                 <path d={NAV[key].d} />
@@ -163,7 +192,7 @@ export default function App() {
 
         <nav style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
           {PAGES.map((key) => (
-            <button key={key} onClick={() => setPage(key)} style={{
+            <button key={key} onClick={() => go(key)} style={{
               display: 'flex', alignItems: 'center', gap: 12, padding: '11px 12px', borderRadius: 12,
               border: 0, cursor: 'pointer', fontSize: 14, fontWeight: 500, textAlign: 'left',
               background: page === key ? 'rgba(255,255,255,0.07)' : 'transparent',
