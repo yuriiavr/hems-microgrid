@@ -1,16 +1,26 @@
 """Перерахунок потужності в заряд із поправкою на приховане споживання інвертора.
 
 Growatt SPF частину живлення бере з АКБ повз власний датчик струму, тож регістр
-потужності батареї занижує витрату. Міра поправки виміряна на пілоті 20.10.2026
-за дрейфом SOC і винесена в конфігурацію: у спокої та під інвертуванням вона різна.
+потужності батареї занижує витрату. Міра поправки виміряна на пілоті й винесена
+в конфігурацію: у спокої та під інвертуванням вона різна.
+
+Під інвертуванням витрата не стала: регресія по 32 056 пробах роботи від АКБ
+(05.11.2026, R² = 0.975) дає `з АКБ = 32 Вт + навантаження / 0.959`. Попередня
+модель додавала сталі 116 Вт незалежно від навантаження — вона збігається з
+реальністю лише при ~2 кВт, а на типових для дому 150–350 Вт завищує витрату
+в п'ять-вісім разів і відповідно занижує автономність.
 """
 
 from __future__ import annotations
 
 
-def battery_draw_w(load_w: float, overhead_w: float) -> float:
-    """Скільки насправді тягнеться з АКБ, коли інвертор живить дім."""
-    return max(0.0, load_w) + overhead_w
+def battery_draw_w(load_w: float, fixed_w: float, efficiency: float = 1.0) -> float:
+    """Скільки насправді тягнеться з АКБ, коли інвертор живить дім.
+
+    `fixed_w` — власне споживання інвертора, яке не залежить від навантаження;
+    `efficiency` — ККД перетворення, через який проходить саме навантаження.
+    """
+    return fixed_w + max(0.0, load_w) / max(efficiency, 1e-6)
 
 
 def soc_drop_pct(draw_w: float, hours: float, usable_kwh: float) -> float:
@@ -43,7 +53,8 @@ def runtime_with_profile(
     usable_kwh: float,
     start,
     load_at,
-    overhead_w: float,
+    fixed_w: float,
+    efficiency: float = 1.0,
     step_minutes: int = 15,
     max_hours: float = 48,
 ) -> float | None:
@@ -64,7 +75,7 @@ def runtime_with_profile(
     dt = step_minutes / 60
     moment, elapsed = start, 0.0
     while elapsed < max_hours:
-        draw_kw = (load_at(moment) + overhead_w) / 1000
+        draw_kw = battery_draw_w(load_at(moment), fixed_w, efficiency) / 1000
         if draw_kw <= 0:
             return None
         if available <= draw_kw * dt:

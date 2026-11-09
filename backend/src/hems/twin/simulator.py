@@ -46,12 +46,16 @@ def simulate(scenario: Scenario, strategy: Strategy, cfg: Config, soc0_pct: floa
     registers: dict[Holding, int] = {}
     writes = rejected = 0
     previous = None
+    discharged_today_kwh = 0.0
+    today = scenario.index[scenario.sim_start].date()
 
     for pos in range(scenario.sim_start, scenario.sim_start + scenario.sim_steps):
         grid_ok = bool(scenario.grid_ok[pos])
         # Під час відключення домогосподарство обмежується критичним навантаженням.
         load = float(scenario.load_ac_kw.iat[pos]) if grid_ok else scenario.critical_load_kw
         pv = float(scenario.pv_dc_kw.iat[pos])
+        if scenario.index[pos].date() != today:
+            today, discharged_today_kwh = scenario.index[pos].date(), 0.0
         ctx = DecisionContext(
             now=scenario.index[pos],
             pos=pos,
@@ -59,6 +63,7 @@ def simulate(scenario: Scenario, strategy: Strategy, cfg: Config, soc0_pct: floa
             soc_pct=model.soc_pct,
             grid_ok=grid_ok,
             previous=previous,
+            discharged_today_kwh=discharged_today_kwh,
         )
         cmd, issues = safety.enforce(strategy.decide(ctx))
         rejected += len(issues)
@@ -67,6 +72,7 @@ def simulate(scenario: Scenario, strategy: Strategy, cfg: Config, soc0_pct: floa
         registers.update(changed)
 
         r = model.step(cmd, pv, load, grid_ok, dt_h)
+        discharged_today_kwh += r.battery_discharge_kw * dt_h
         for name in _LOG_FIELDS:
             rows[name].append(getattr(r, name))
         rows["pv_kw"].append(pv)

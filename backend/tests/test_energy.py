@@ -4,12 +4,24 @@ USABLE = 4.62  # 5.12 кВт·год з урахуванням ККД розря
 
 
 def test_draw_includes_inverter_overhead():
-    """Датчик інвертора показав би ~440 Вт, насправді з АКБ іде 556."""
-    assert battery_draw_w(440, 116) == 556
+    """Виміряно: з АКБ = 32 Вт + навантаження / 0.959 (32 056 проб, R² = 0.975)."""
+    assert round(battery_draw_w(440, 32.0, 0.959)) == 491
 
 
 def test_draw_never_negative_when_load_is_zero():
-    assert battery_draw_w(0, 116) == 116
+    assert battery_draw_w(0, 32.0, 0.959) == 32.0
+
+
+def test_overhead_is_not_a_constant():
+    """Головна помилка попередньої моделі: сталі 116 Вт на будь-якому навантаженні.
+
+    Насправді накладні ростуть разом із навантаженням, і на типових для дому
+    150–350 Вт вони в кілька разів менші за ті 116 Вт.
+    """
+    light = battery_draw_w(150, 32.0, 0.959) - 150
+    heavy = battery_draw_w(2000, 32.0, 0.959) - 2000
+    assert round(light) == 38 and round(heavy) == 118
+    assert light < 116 < heavy
 
 
 def test_soc_drop_matches_measured_outage():

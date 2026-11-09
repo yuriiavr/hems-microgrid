@@ -7,7 +7,7 @@
 from __future__ import annotations
 
 import time
-from datetime import datetime
+from datetime import datetime, timedelta
 from enum import IntEnum
 
 import minimalmodbus
@@ -31,6 +31,7 @@ from hems.devices.growatt_spf import (
 
 READ_HOLDING = 3
 READ_INPUT = 4
+WRITE_HOLDING = 6
 BATTERY_TYPES = {0: "AGM", 1: "Flooded", 2: "User", 3: "Lithium", 4: "User 2"}
 AC_INPUT_MODES = {0: "APL (90–280 В)", 1: "UPS (170–280 В)", 2: "Генератор"}
 
@@ -92,6 +93,33 @@ def inverter_clock(h: dict[int, int]) -> datetime | None:
         return datetime(y if y >= 100 else 2000 + y, mo, d, hh, mi, ss)
     except (KeyError, ValueError):
         return None
+
+
+# Серія записів годинника: шість регістрів по одній команді, між командами
+# витримка протоколу. Поки серія йде, час тікає, тому цілимося не в «зараз», а
+# в «зараз плюс тривалість серії» — інакше виставлений годинник одразу відстає
+# на ці ж кілька секунд.
+CLOCK_WORDS = 6
+CLOCK_WRITE_LEAD_S = CLOCK_WORDS * MIN_COMMAND_INTERVAL_S
+
+
+def clock_registers(target: datetime, year_now: int | None = None) -> dict[int, int]:
+    """Значення регістрів 45..50 для заданого часу.
+
+    Рік пишемо тією ж конвенцією, яку віддає сам пристрій: прошивка 100.08
+    тримає в регістрі 45 повний рік, а протокол v0.14 описує зсув від 2000
+    року. Вибирати за документацією не можна — вона розходиться з прошивкою, і
+    на пілоті це дало б 2000-й рік замість 2026-го. `year_now` — те, що зараз
+    стоїть у регістрі; без нього йдемо за прошивкою.
+    """
+    year = target.year if year_now is None or year_now >= 100 else target.year - 2000
+    fields = (year, target.month, target.day, target.hour, target.minute, target.second)
+    return {int(Holding.SYS_YEAR) + i: v for i, v in enumerate(fields)}
+
+
+def clock_sync_registers(now: datetime, year_now: int | None = None) -> dict[int, int]:
+    """Що записати, щоб після серії записів годинник показував правильний час."""
+    return clock_registers(now + timedelta(seconds=CLOCK_WRITE_LEAD_S), year_now)
 
 
 def decode_settings(h: dict[int, int]) -> dict[str, str | int | None]:
@@ -190,6 +218,23 @@ class SPFModbusClient:
             finally:
                 self._last_command = time.monotonic()
         return regs, errors
+
+    def write(self, values: dict[int, int]) -> list[str]:
+        """Записує регістри утримання по одному (функція 6) з витримкою між командами.
+
+        Інвертор оновлює свій образ не одразу: перечитувати записане варто не
+        раніше ніж через кілька секунд, інакше читання віддасть старе значення.
+        """
+        errors: list[str] = []
+        for addr, value in values.items():
+            self._throttle()
+            try:
+                self._inst.write_register(int(addr), int(value), functioncode=WRITE_HOLDING)
+            except (minimalmodbus.ModbusException, serial.SerialException, OSError) as e:
+                errors.append(f"запис {addr}={value}: {type(e).__name__}: {e}")
+            finally:
+                self._last_command = time.monotonic()
+        return errors
 
     def read_input(self, start: int = 0, count: int = 90) -> tuple[dict[int, int], list[str]]:
         return self.read(start, count, READ_INPUT)

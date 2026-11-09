@@ -3,7 +3,8 @@ from datetime import datetime, timedelta
 from hems.analysis.profile import build
 from hems.control.loop import decide, required_soc_for_window
 
-USABLE, CUTOFF, OVERHEAD = 4.62, 5.0, 116.0
+# Виміряна на пілоті модель витрати: постійні 32 Вт плюс ККД перетворення 0.959.
+USABLE, CUTOFF, FIXED, ETA = 4.62, 5.0, 32.0, 0.959
 CHEAP = {23, 0, 1, 2, 3, 4, 5, 6}
 DAY = datetime(2026, 11, 2, 14, 0)  # понеділок, дорога година
 NIGHT = datetime(2026, 11, 3, 1, 0)
@@ -20,13 +21,13 @@ def profile_at(load_w: float):
 
 
 def call(now, soc, window=None, outage=False, profile=None):
-    return decide(now, soc, outage, window, CHEAP, profile, 300.0, OVERHEAD, USABLE, CUTOFF)
+    return decide(now, soc, outage, window, CHEAP, profile, 300.0, FIXED, ETA, USABLE, CUTOFF)
 
 
 def test_required_soc_grows_with_window_length():
     p = profile_at(400)
-    short = required_soc_for_window(DAY, DAY + timedelta(hours=2), p, 300, OVERHEAD, USABLE, CUTOFF)
-    long = required_soc_for_window(DAY, DAY + timedelta(hours=8), p, 300, OVERHEAD, USABLE, CUTOFF)
+    short = required_soc_for_window(DAY, DAY + timedelta(hours=2), p, 300, FIXED, ETA, USABLE, CUTOFF)
+    long = required_soc_for_window(DAY, DAY + timedelta(hours=8), p, 300, FIXED, ETA, USABLE, CUTOFF)
     assert CUTOFF < short < long <= 100
 
 

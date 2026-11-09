@@ -23,6 +23,9 @@ class DecisionContext:
     soc_pct: float
     grid_ok: bool
     previous: InverterCommand | None  # що було задано на попередньому кроці
+    # Скільки вже віддано з комірок за поточну календарну добу. Добова межа
+    # циклів міряється по добі, а рішення ухвалюється її серединою.
+    discharged_today_kwh: float = 0.0
 
 
 class Strategy(ABC):

@@ -44,14 +44,15 @@ def required_soc_for_window(
     end: datetime,
     profile: LoadProfile | None,
     fallback_load_w: float,
-    overhead_w: float,
+    fixed_w: float,
+    efficiency: float,
     usable_kwh: float,
     cutoff_pct: float,
 ) -> float:
     """Скільки заряду треба на початок вікна, щоб пережити його до кінця."""
     load = profile.expected_w(start, end, conservative=True) if profile else fallback_load_w
     hours = max(0.0, (end - start).total_seconds() / 3600)
-    drop = soc_drop_pct(battery_draw_w(load, overhead_w), hours, usable_kwh)
+    drop = soc_drop_pct(battery_draw_w(load, fixed_w, efficiency), hours, usable_kwh)
     return min(100.0, cutoff_pct + drop + SAFETY_MARGIN_PCT)
 
 
@@ -63,7 +64,8 @@ def decide(
     cheap_hours: set[int],
     profile: LoadProfile | None,
     fallback_load_w: float,
-    overhead_w: float,
+    fixed_w: float,
+    efficiency: float,
     usable_kwh: float,
     cutoff_pct: float,
     full_pct: float = 99.0,
@@ -72,7 +74,7 @@ def decide(
     required = None
     if next_window is not None:
         required = round(required_soc_for_window(
-            *next_window, profile, fallback_load_w, overhead_w, usable_kwh, cutoff_pct), 1)
+            *next_window, profile, fallback_load_w, fixed_w, efficiency, usable_kwh, cutoff_pct), 1)
     cheap = now.hour in cheap_hours
 
     def result(charge: bool, reason: str) -> ControlDecision:

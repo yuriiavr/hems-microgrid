@@ -22,6 +22,7 @@ from hems.devices.growatt_spf import (
     decode_cells,
 )
 from hems.devices.spf_modbus import (
+    READ_HOLDING,
     READ_INPUT,
     SPFModbusClient,
     decode_settings,
@@ -45,8 +46,18 @@ class Poller:
         # власник міняє її з панелі, і тоді файл мовчки розходиться з реальністю.
         self.cutoff_pct: float | None = None
         self._client: SPFModbusClient | None = None
+        # Порт послідовний і ексклюзивний: запис не має права влізти посеред читання.
+        self._port_lock = asyncio.Lock()
+        self.writes = 0
+        self.last_write: dict[str, Any] | None = None
         self._cycle = 0
         self._settings: dict[str, Any] = {}
+        # Сирі регістри утримання: за ними виконавець бачить, що справді стоїть в інверторі.
+        self.holding: dict[int, int] = {}
+        # Коли саме цей образ прочитано. Потрібно там, де значення регістра
+        # порівнюється з часом: образ оновлюється раз на SETTINGS_EVERY циклів,
+        # і годинник інвертора, зрівняний із «зараз», показав би зсув, якого немає.
+        self.holding_at: datetime | None = None
         self._subscribers: set[Callable[[dict], None]] = set()
 
     def subscribe(self, fn: Callable[[dict], None]) -> None:
@@ -77,8 +88,9 @@ class Poller:
             raise OSError("; ".join(errors + bms_errors) or "інвертор не відповів")
 
         if self._cycle % SETTINGS_EVERY == 0:
-            holding, _ = c.read(0, 135, 3)
+            holding, _ = c.read(0, 135, READ_HOLDING)
             if holding:
+                self.holding, self.holding_at = holding, datetime.now()
                 self._settings = {k: v for k, v in decode_settings(holding).items() if v is not None}
                 # У режимі Lithium поріг — десяті відсотка; в інших режимах це вольти,
                 # і як відсоток він сенсу не має.
@@ -112,10 +124,49 @@ class Poller:
             "settings": self._settings,
         }
 
+    async def read_now(self, start: int, count: int, function: int = READ_HOLDING) -> dict[int, int]:
+        """Позачергове читання регістрів — не перетинаючись із циклом опитування.
+
+        Потрібне там, де образ раз на хвилину застарий: перевірити, що запис
+        справді дійшов до пристрою.
+        """
+        async with self._port_lock:
+            regs, _ = await asyncio.to_thread(lambda: self._connect().read(start, count, function))
+        return regs
+
+    async def write(self, values: dict[int, int]) -> list[str]:
+        """Записує регістри інвертора, не перетинаючись із циклом опитування."""
+        if not values:
+            return []
+        async with self._port_lock:
+            errors = await asyncio.to_thread(lambda: self._connect().write(values))
+        self.writes += len(values) - len(errors)
+        self.last_write = {
+            "ts": datetime.now().isoformat(timespec="seconds"),
+            "registers": {str(k): v for k, v in values.items()},
+            "errors": errors,
+        }
+        if errors:
+            log.warning("запис у регістри не вдався: %s", "; ".join(errors))
+            self._drop()
+            return errors
+
+        # Успішний запис одразу стає частиною образу регістрів. Без цього образ
+        # лишався б застарілим до наступного читання налаштувань (раз на
+        # SETTINGS_EVERY циклів), і той, хто пише лише різницю, бачив би її
+        # знову й знову — тобто переписував те саме десятки разів.
+        self.holding.update(values)
+        self.holding_at = datetime.now()
+        # І наступним колом звіряємося з інвертором: він має право значення
+        # відкинути або обрізати, і тоді образ мусить це показати.
+        self._cycle = 0
+        return errors
+
     async def run(self) -> None:
         while True:
             try:
-                sample = await asyncio.to_thread(self._read_once)
+                async with self._port_lock:
+                    sample = await asyncio.to_thread(self._read_once)
                 self.last, self.error = sample, None
                 self.storage.add(sample)
                 for fn in list(self._subscribers):
