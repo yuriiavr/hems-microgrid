@@ -13,6 +13,23 @@ def _location(site: SiteConfig) -> pvlib.location.Location:
     return pvlib.location.Location(site.latitude, site.longitude, tz=site.timezone, altitude=site.altitude_m)
 
 
+def _solar_times(index: pd.DatetimeIndex, site: SiteConfig) -> pd.DatetimeIndex:
+    """Моменти для розрахунку положення Сонця: середина кроку, з часовою зоною.
+
+    Середина, а не початок: опромінення в кінці кроку відрізняється від
+    середнього по кроку тим більше, чим довший крок, а на сході й заході — у рази.
+
+    Зона обов'язкова: pvlib вважає час без зони за UTC. Двійник подає індекс уже
+    локалізованим, а живий планувальник працює на `datetime.now()`, тобто на
+    наївному часі — без цієї локалізації крива Сонця з'їхала б на зсув зони
+    (для Києва дві години), і прогноз генерації показував би ранок на сніданок,
+    а вечірній спад — на обід.
+    """
+    step = (index[1] - index[0]) if len(index) > 1 else pd.Timedelta(hours=1)
+    mid = index + step / 2
+    return mid.tz_localize(site.timezone, nonexistent="shift_forward", ambiguous=True) if mid.tz is None else mid
+
+
 def _summer_factor(doy: np.ndarray) -> np.ndarray:
     """0 — середина січня, 1 — середина липня."""
     return 0.5 * (1 - np.cos(2 * np.pi * (doy - 15) / 365))
@@ -63,20 +80,51 @@ def synthetic_weather(index: pd.DatetimeIndex, seed: int) -> pd.DataFrame:
     )
 
 
-def pv_dc_power(
+def sun_position(index: pd.DatetimeIndex, site: SiteConfig) -> pd.DataFrame:
+    """Азимут і висота Сонця для кожного кроку.
+
+    Підгонка моделі під конкретний дах прив'язується саме до цих двох чисел, а
+    не до години доби: тінь від сусіднього будинку залежить від того, де стоїть
+    Сонце. Та сама геометрія повторюється в різні дати, тому затінення,
+    виміряне в листопаді, лишається справедливим і в лютому.
+    """
+    loc = _location(site)
+    solpos = loc.get_solarposition(_solar_times(index, site))
+    return pd.DataFrame(
+        {"azimuth": solpos["azimuth"].to_numpy(),
+         "elevation": (90 - solpos["apparent_zenith"].to_numpy())},
+        index=index,
+    )
+
+
+def clear_sky_ghi(index: pd.DatetimeIndex, site: SiteConfig) -> pd.Series:
+    """Опромінення горизонтальної поверхні при безхмарному небі, Вт/м²."""
+    loc = _location(site)
+    times = _solar_times(index, site)
+    solpos = loc.get_solarposition(times)
+    ghi = loc.get_clearsky(times, model="simplified_solis", solar_position=solpos)["ghi"]
+    return pd.Series(np.nan_to_num(ghi.to_numpy()), index=index, name="ghi")
+
+
+def pv_dc_from_ghi(
     index: pd.DatetimeIndex,
-    weather: pd.DataFrame,
+    ghi_w_m2: np.ndarray,
+    temp_air_c: np.ndarray,
     site: SiteConfig,
     pv: PVConfig,
     mppt_efficiency: float,
 ) -> pd.Series:
-    """Потужність СЕС на DC-шині інвертора, кВт (середня за крок)."""
-    loc = _location(site)
-    times = index + (index[1] - index[0]) / 2  # положення Сонця в середині кроку
-    solpos = loc.get_solarposition(times)
-    clearsky = loc.get_clearsky(times, model="simplified_solis", solar_position=solpos)
+    """Потужність СЕС на DC-шині інвертора, кВт, із опромінення та температури.
 
-    ghi = clearsky["ghi"] * weather["clear_sky_index"].to_numpy()
+    Єдине місце, де живе фізика панелей. Двійник подає сюди синтетичну погоду,
+    живий планувальник — прогноз Open-Meteo: модель та сама, тож перевірена в
+    симуляції крива — це та сама крива, за якою система планує насправді.
+    """
+    loc = _location(site)
+    times = _solar_times(index, site)
+    solpos = loc.get_solarposition(times)
+
+    ghi = pd.Series(np.clip(np.nan_to_num(np.asarray(ghi_w_m2, dtype=float)), 0, None), index=times)
     split = pvlib.irradiance.erbs(ghi, solpos["zenith"], times)
     poa = pvlib.irradiance.get_total_irradiance(
         pv.tilt_deg,
@@ -89,7 +137,19 @@ def pv_dc_power(
         model="isotropic",
     )
     poa_global = poa["poa_global"].fillna(0).clip(lower=0)
-    temp_cell = pvlib.temperature.faiman(poa_global, weather["temp_air"].to_numpy(), 1.0)
+    temp_cell = pvlib.temperature.faiman(poa_global, np.asarray(temp_air_c, dtype=float), 1.0)
     pdc_w = pvlib.pvsystem.pvwatts_dc(poa_global, temp_cell, pv.peak_power_kw * 1000, pv.temp_coeff_per_c)
     kw = np.asarray(pdc_w, dtype=float) / 1000 * (1 - pv.system_losses) * mppt_efficiency
     return pd.Series(np.clip(np.nan_to_num(kw), 0, pv.mppt_max_kw), index=index, name="pv_dc_kw")
+
+
+def pv_dc_power(
+    index: pd.DatetimeIndex,
+    weather: pd.DataFrame,
+    site: SiteConfig,
+    pv: PVConfig,
+    mppt_efficiency: float,
+) -> pd.Series:
+    """Генерація за синтетичною погодою двійника (індекс ясності неба)."""
+    ghi = clear_sky_ghi(index, site).to_numpy() * weather["clear_sky_index"].to_numpy()
+    return pv_dc_from_ghi(index, ghi, weather["temp_air"].to_numpy(), site, pv, mppt_efficiency)

@@ -1,8 +1,8 @@
 """Прогнози генерації та споживання для планувальника.
 
-На етапі MVP: ідеальний прогноз (для Oracle), зашумлений прогноз СЕС
-(імітує похибку погодного прогнозу) і профільний прогноз навантаження.
-Далі тут з'являться прогнози на основі Open-Meteo та ML-моделі.
+Ідеальний прогноз (для Oracle), зашумлений прогноз СЕС (імітує похибку
+погодного прогнозу — для експериментів у двійнику), профільний прогноз
+навантаження і прогноз генерації за реальною погодою Open-Meteo (для пілоту).
 """
 
 from __future__ import annotations
@@ -11,6 +11,11 @@ from abc import ABC, abstractmethod
 
 import numpy as np
 import pandas as pd
+
+from hems.analysis.pv_fit import PvCorrection
+from hems.config import PVConfig, SiteConfig
+from hems.twin.solar import pv_dc_from_ghi
+from hems.weather import forecast as weather_forecast
 
 
 def _slots(index: pd.DatetimeIndex, step_minutes: int) -> np.ndarray:
@@ -76,3 +81,42 @@ class ProfileForecaster(Forecaster):
 
     def forecast(self, at: pd.Timestamp, index: pd.DatetimeIndex) -> np.ndarray:
         return self._profile(at.normalize())[_slots(index, self.step_minutes)]
+
+
+class WeatherPVForecaster(Forecaster):
+    """Прогноз генерації СЕС за погодою Open-Meteo і моделлю панелей.
+
+    Та сама модель, що й у двійнику: відрізняється лише джерело опромінення —
+    замість синтетичної погоди справжній прогноз. Коли панелі не підключені,
+    повертає нулі, а не уявну генерацію: план мусить описувати той об'єкт,
+    який є, а не той, який хотілося б.
+    """
+
+    def __init__(self, site: SiteConfig, pv: PVConfig, mppt_efficiency: float,
+                 correction: PvCorrection | None = None):
+        self.site, self.pv, self.mppt_efficiency = site, pv, mppt_efficiency
+        # Поправка «модель → цей дах», виміряна на фактичній генерації. None —
+        # працюємо самою моделлю: краще без поправки, ніж із вигаданою.
+        self.correction = correction
+        self.last_source = ""
+        self.corrected = False
+
+    def forecast(self, at: pd.Timestamp, index: pd.DatetimeIndex) -> np.ndarray:
+        self.corrected = False
+        if not self.pv.installed or self.pv.peak_power_kw <= 0:
+            self.last_source = "панелі не підключені"
+            return np.zeros(len(index))
+        weather = weather_forecast(index, self.site)
+        self.last_source = weather.source
+        modelled = pv_dc_from_ghi(
+            index,
+            weather.ghi_w_m2.to_numpy(),
+            weather.temp_air_c.to_numpy(),
+            self.site,
+            self.pv,
+            self.mppt_efficiency,
+        ).to_numpy()
+        if self.correction is not None and self.correction.ready:
+            self.corrected = True
+            return self.correction.apply(index, modelled, self.site)
+        return modelled
